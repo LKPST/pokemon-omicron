@@ -81,6 +81,7 @@ input[type=range]{padding:0;width:100%}
     </div>
     <div class="row">
       <button id="sall">Select all</button><button id="snone">Select none</button>
+      <button id="rmsel" title="Delete key">Remove selected</button><button id="rmempty">Remove empty frames</button><button id="rsall">Restore removed</button>
       <span class="kv" id="selinfo">no frames selected (exports everything)</span>
       <label><input type="checkbox" id="selplay"> play selection only</label>
       <span style="flex:1"></span>
@@ -91,7 +92,7 @@ input[type=range]{padding:0;width:100%}
       <label>sheet columns <input type="number" id="ecols" value="4" min="1" max="64"></label>
       <button id="export" class="pri">Frame sheet (PNG)</button>
       <button id="exportz" class="pri">Separate frames (ZIP of PNGs)</button>
-      <span class="hint">Click a frame in the strip to select. Shift = range, Ctrl = add or remove.</span>
+      <span class="hint">Click a frame in the strip to select. Shift = range, Ctrl = add or remove, Delete = remove selected.</span>
     </div>
   </div>
 </div>
@@ -105,7 +106,7 @@ async function addFiles(files){
   for(const f of files){ if(!/^image\//.test(f.type)) continue;
     const img=await loadImage(f);
     const cols=4,rows=4;
-    S.sheets.push({name:f.name,img,cols,rows,fw:Math.floor(img.width/cols),fh:Math.floor(img.height/rows),count:cols*rows,start:0,reverse:false,hold:0});
+    S.sheets.push({name:f.name,img,cols,rows,fw:Math.floor(img.width/cols),fh:Math.floor(img.height/rows),count:cols*rows,start:0,reverse:false,hold:0,skip:new Set()});
     S.sel=S.sheets.length-1;
   }
   renderList();rebuild();
@@ -129,7 +130,7 @@ function renderList(){
     d.innerHTML=`
       <div class="title"><b>${i+1}. ${s.name.replace(/</g,'&lt;')}</b>
         <span><button class="mini" data-a="up" title="move up">↑</button> <button class="mini" data-a="dn" title="move down">↓</button> <button class="mini" data-a="rm" title="remove">✕</button></span></div>
-      <div class="hint">Image ${s.img.width}×${s.img.height}px</div>
+      <div class="hint">Image ${s.img.width}×${s.img.height}px${s.skip.size?` · <span style="color:#ff8a8a">${s.skip.size} removed</span> <button class="mini" data-a="rs">restore</button>`:''}</div>
       <div class="row"><label>Frame width <input type="number" min="1" data-f="fw" value="${s.fw}"></label><label>height <input type="number" min="1" data-f="fh" value="${s.fh}"></label></div>
       <div class="row"><label>Columns <input type="number" min="1" data-f="cols" value="${s.cols}"></label><label>Rows <input type="number" min="1" data-f="rows" value="${s.rows}"></label></div>
       <div class="row"><label>Frame count <input type="number" min="1" data-f="count" value="${s.count}"></label><label>Start at <input type="number" min="0" data-f="start" value="${s.start}"></label></div>
@@ -139,6 +140,7 @@ function renderList(){
     drawThumb(d.querySelector('canvas'),s);
     d.onclick=e=>{if(e.target.closest('input,button'))return;S.sel=i;renderList()};
     d.querySelectorAll('button[data-a]').forEach(b=>b.onclick=e=>{e.stopPropagation();const a=b.dataset.a;
+      if(a==='rs'){s.skip.clear();renderList();rebuild();return}
       if(a==='rm'){S.sheets.splice(i,1);S.sel=Math.min(S.sel,S.sheets.length-1)}
       else{const j=a==='up'?i-1:i+1;if(j<0||j>=S.sheets.length)return;[S.sheets[i],S.sheets[j]]=[S.sheets[j],S.sheets[i]];S.sel=j}
       renderList();rebuild()});
@@ -161,10 +163,11 @@ function drawThumb(c,s){
   g.lineWidth=1;g.font='10px sans-serif';
   for(let i=0;i<s.cols*s.rows;i++){
     const x=(i%s.cols)*s.fw*sc,y=Math.floor(i/s.cols)*s.fh*sc,w=s.fw*sc,h=s.fh*sc;
-    const used=i>=s.start&&i<s.start+s.count&&i<s.start+s.count;
+    const used=i>=s.start&&i<s.start+s.count&&!s.skip.has(i);
     if(!used){g.fillStyle='rgba(0,0,0,.6)';g.fillRect(x,y,w,h)}
     g.strokeStyle=used?'rgba(229,183,59,.9)':'rgba(255,255,255,.25)';g.strokeRect(x+.5,y+.5,w-1,h-1);
     g.fillStyle=used?'#e5b73b':'#aaa';g.fillText(i,x+3,y+11);
+    if(s.skip.has(i)){g.strokeStyle='rgba(255,90,90,.9)';g.beginPath();g.moveTo(x+3,y+3);g.lineTo(x+w-3,y+h-3);g.moveTo(x+w-3,y+3);g.lineTo(x+3,y+h-3);g.stroke()}
   }
 }
 
@@ -173,7 +176,7 @@ function rebuild(){
   const fr=[];let ow=1,oh=1;
   S.sheets.forEach((s,si)=>{
     ow=Math.max(ow,s.fw);oh=Math.max(oh,s.fh);
-    let ids=[];for(let k=0;k<s.count;k++){const i=s.start+k;if(i<s.cols*s.rows)ids.push(i)}
+    let ids=[];for(let k=0;k<s.count;k++){const i=s.start+k;if(i<s.cols*s.rows&&!s.skip.has(i))ids.push(i)}
     if(s.reverse)ids.reverse();
     for(let h=0;h<s.hold&&ids.length;h++)ids.push(ids[ids.length-1]);
     ids.forEach(i=>fr.push({si,i}));
@@ -265,10 +268,23 @@ $('next').onclick=()=>{setPlay(false);const n=Math.max(1,playList().length);S.po
 $('scrub').oninput=()=>{setPlay(false);S.pos=+$('scrub').value;draw()};
 $('speed').oninput=()=>{$('fpsv').textContent=$('speed').value+' fps'};
 $('sall').onclick=()=>{S.frames.forEach((_,i)=>S.pick.add(i));draw()};
+function removeFrames(ids){
+  if(!ids.length)return;
+  for(const k of ids){const f=S.frames[k];if(f)S.sheets[f.si].skip.add(f.i)}
+  renderList();rebuild();
+}
+$('rmsel').onclick=()=>removeFrames([...S.pick]);
+$('rmempty').onclick=()=>{
+  const bad=[],t=document.createElement('canvas');t.width=S.ow;t.height=S.oh;const g=t.getContext('2d',{willReadFrequently:true});
+  S.frames.forEach((f,k)=>{g.clearRect(0,0,t.width,t.height);drawFrame(g,f,0,0);const d=g.getImageData(0,0,t.width,t.height).data;let any=false;for(let q=3;q<d.length;q+=4)if(d[q]){any=true;break}if(!any)bad.push(k)});
+  if(!bad.length){$('selinfo').textContent='no empty frames found';return}
+  removeFrames(bad);
+};
+$('rsall').onclick=()=>{S.sheets.forEach(s=>s.skip.clear());renderList();rebuild()};
 $('snone').onclick=()=>{S.pick.clear();S.anchor=-1;draw()};
 addEventListener('keydown',e=>{if(e.target.tagName==='INPUT'&&e.target.type!=='range')return;
   if(e.code==='Space'){e.preventDefault();$('play').click()}
-  if(e.code==='ArrowLeft')$('prev').click();if(e.code==='ArrowRight')$('next').click();if((e.ctrlKey||e.metaKey)&&e.code==='KeyA'){e.preventDefault();$('sall').click()}});
+  if(e.code==='ArrowLeft')$('prev').click();if(e.code==='ArrowRight')$('next').click();if(e.code==='Delete'||e.code==='Backspace'){e.preventDefault();$('rmsel').click()}if((e.ctrlKey||e.metaKey)&&e.code==='KeyA'){e.preventDefault();$('sall').click()}});
 
 // ---- export (selected frames, or everything when nothing is selected)
 function exportIdx(){return S.pick.size?[...S.pick].sort((x,y)=>x-y):S.frames.map((_,i)=>i)}
