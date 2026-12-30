@@ -40,6 +40,7 @@ input[type=range]{padding:0;width:100%}
 #scene input[type=number]{width:64px}#scene input[type=text]{width:100%}
 .ly{display:flex;align-items:center;gap:4px;padding:3px 4px;border:1px solid var(--ln);border-radius:6px;margin-bottom:3px;background:#141824;cursor:pointer}
 .ly.on{border-color:var(--ac)}.ly .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ly.off .nm{opacity:.45}
+.mo{border:1px solid var(--ln);border-radius:6px;padding:4px;margin-bottom:4px;background:#141824}.mo .mh{display:flex;gap:4px;margin-bottom:3px}.mo .mh select{flex:1}.mo .mr{display:flex;flex-wrap:wrap;gap:4px 8px}.mo .mr label{font-size:11px}.mo .mr input[type=number]{width:54px}
 .fr .kd{position:absolute;right:2px;top:0;color:#ffb020;font:13px/1 system-ui;text-shadow:0 0 2px #000}
 .fr .rg{position:absolute;left:0;right:0;bottom:0;height:3px;background:#4aa3ff}
 #cv{touch-action:none}
@@ -100,8 +101,13 @@ input[type=range]{padding:0;width:100%}
         <div class="row"><label>Rotation ° <input type="number" id="lyRot" step="1"></label><label>Opacity % <input type="number" id="lyOp" min="0" max="100" step="5"></label></div>
         <div class="row"><label><input type="checkbox" id="lyFlip"> flip</label><label><input type="checkbox" id="lySmooth"> smooth scaling</label><label title="Moves the object in whole pixels, so slides do not shimmer"><input type="checkbox" id="lySnap"> snap to whole pixels</label><label>Blend <select id="lyBlend"><option value="source-over">Normal</option><option value="screen">Screen</option><option value="lighter">Add</option><option value="multiply">Multiply</option></select></label></div>
         <div class="row"><label>Tint <input type="color" id="lyTint" value="#4df3ff" style="padding:0;width:34px;height:26px"></label><label><input type="number" id="lyTintAmt" min="0" max="100" step="5" value="0"> %</label><label><input type="checkbox" id="lyHolo"> hologram look</label></div>
+        <div class="row"><label title="Fades, wipes and other frame effects skip this object. Works for objects in front of the frames."><input type="checkbox" id="lyNoFx"> ignore frame effects</label></div>
         <div class="row"><label>Visible from frame <input type="number" id="lyIn" min="0" value="0"></label><label>to <input type="number" id="lyOut" min="0" value="0"></label></div>
         <div class="row"><button id="lyRngSel">Use selected frames</button><button id="lyRngAll">Whole timeline</button><span class="hint">0 = no limit</span></div>
+        <div class="grp"><div class="t">Motions (run on top of the keys)</div>
+          <div id="moList"></div>
+          <div class="row"><select id="moType"></select><button id="moAdd" class="fx">+ Add motion</button></div>
+          <div class="hint">Motions start on the layer's first visible frame. Spin, pulse and bob loop by themselves. For a seamless loop, make the cycle length divide your clip length.</div></div>
         <div class="grp"><div class="t">Keyframes (like a video editor)</div>
           <div class="row"><button id="kAdd" class="fx">◆ Add key here (K)</button><button id="kDel">Delete key</button></div>
           <div class="row"><button id="kPrev">◀ Prev key</button><button id="kNext">Next key ▶</button><label>Easing <select id="kEase"><option value="lin">Linear</option><option value="in">Ease in</option><option value="out">Ease out</option><option value="io">Ease in-out</option><option value="hold">Hold (jump)</option></select></label></div>
@@ -430,20 +436,23 @@ function applyFx(src,dst,e,k){
   return c;
 }
 // one finished picture of frame k: background + frame (+ its effects)
-function renderComposite(k,withBg,withFx,withLayers=true){
+function renderComposite(k,withBg,withFx,withLayers=true,exclNoFx=false){
   const[c,g]=mk(S.ow,S.oh);
   const f=S.frames[k];
   if(withBg)bgFill(g,c.width,c.height);
   if(withLayers){const b=S.bgMap[key(f)];if(b&&S.bgLib[b.i])drawFit(g,S.bgLib[b.i].img,b.fit,c.width,c.height)}
+  const list=withFx?(S.fxMap[key(f)]||[]):[];
+  // objects marked "ignore frame effects" (in front only) are left out while the effects run, then painted on top untouched
+  const skip=L=>(list.length>0||exclNoFx)&&L.noFx&&L.place!=='below';
   if(withLayers)for(const L of S.layers)if(L.place==='below'&&layerVisible(L,k))paintLayer(g,L,k);
   drawFrame(g,f,0,0);
-  if(withLayers)for(const L of S.layers)if(L.place!=='below'&&layerVisible(L,k))paintLayer(g,L,k);
+  if(withLayers)for(const L of S.layers)if(L.place!=='below'&&layerVisible(L,k)&&!skip(L))paintLayer(g,L,k);
   let out=c;
-  const list=withFx?(S.fxMap[key(f)]||[]):[];
   if(list.length){
     let dst=null;
-    if(list.some(e=>e.reveal==='next'||e.type==='crossfade'))dst=renderComposite(Math.min(S.frames.length-1,k+1),withBg,false,withLayers);
+    if(list.some(e=>e.reveal==='next'||e.type==='crossfade'))dst=renderComposite(Math.min(S.frames.length-1,k+1),withBg,false,withLayers,true);
     for(const e of list)out=applyFx(out,dst,e,k);
+    if(withLayers){const og=out.getContext('2d');for(const L of S.layers)if(L.place!=='below'&&L.noFx&&layerVisible(L,k))paintLayer(og,L,k)}
   }
   return out;
 }
@@ -585,14 +594,14 @@ $('rmempty').onclick=()=>{
 $('rsall').onclick=()=>{pushUndo();S.sheets.forEach(s=>s.skip.clear());renderList();rebuild()};
 
 // ---------------- timeline editing: duplicate, insert empty, drag to move, undo
-function snapState(){return JSON.stringify({m:S.manual,fx:S.fxMap,du:S.durMap,bg:S.bgMap,uid:S.uid,sk:S.sheets.map(s=>[...s.skip]),ly:S.layers.map(L=>({id:L.id,keys:L.keys,in:L.in,out:L.out}))})}
+function snapState(){return JSON.stringify({m:S.manual,fx:S.fxMap,du:S.durMap,bg:S.bgMap,uid:S.uid,sk:S.sheets.map(s=>[...s.skip]),ly:S.layers.map(L=>({id:L.id,keys:L.keys,in:L.in,out:L.out,fx:L.fx||[]}))})}
 function pushUndo(){S.undo.push(snapState());if(S.undo.length>60)S.undo.shift()}
 function undo(){
   const t=S.undo.pop();if(!t){$('selinfo').textContent='nothing to undo';return}
   const P=JSON.parse(t);setPlay(false);
   S.manual=P.m;S.fxMap=P.fx;S.durMap=P.du;S.bgMap=P.bg;S.uid=P.uid;
   if(P.sk.length===S.sheets.length)S.sheets.forEach((s,i)=>s.skip=new Set(P.sk[i]));
-  for(const q of P.ly){const L=S.layers.find(l=>l.id===q.id);if(L){L.keys=q.keys;L.in=q.in;L.out=q.out}}
+  for(const q of P.ly){const L=S.layers.find(l=>l.id===q.id);if(L){L.keys=q.keys;L.in=q.in;L.out=q.out;L.fx=q.fx||[]}}
   renderList();rebuild();renderLayerUI();$('selinfo').textContent='undone';
 }
 $('fUndo').onclick=undo;
@@ -733,7 +742,7 @@ $('exportz').onclick=async()=>{
 $('exportj').onclick=()=>{
   const ids=exportIdx();
   const out={frameWidth:S.ow,frameHeight:S.oh,defaultMs:Math.round(baseMs()),
-    layers:S.layers.map(L=>({name:L.name,place:L.place,visible:L.vis,fromFrame:L.in,toFrame:L.out,base:L.base,flip:L.flip,blend:L.blend,tint:L.tintAmt?L.tint:null,hologram:L.holo,
+    layers:S.layers.map(L=>({name:L.name,place:L.place,visible:L.vis,fromFrame:L.in,toFrame:L.out,base:L.base,flip:L.flip,blend:L.blend,tint:L.tintAmt?L.tint:null,hologram:L.holo,ignoreFrameEffects:!!L.noFx&&L.place!=='below',motions:(L.fx||[]).map(m=>({type:m.type,amount:m.amt,periodFrames:MOT[m.type]&&MOT[m.type].p?m.period:null,startsAfterFrames:m.delay||0,colour:MOT[m.type]&&MOT[m.type].col?m.col:null})),
       keys:L.keys.map(q=>({frame:q.k+1,x:+q.x.toFixed(2),y:+q.y.toFixed(2),scalePercent:+(q.s*100).toFixed(2),rotation:+q.rot.toFixed(2),opacity:+q.op.toFixed(2),easing:q.ease}))})),
     frames:ids.map((k,q)=>{const f=S.frames[k];const e=S.fxMap[key(f)]||[];
     return{index:q,sheet:f.si<0?'(empty)':S.sheets[f.si].name,cell:f.i,durationMs:Math.round(durOf(k)),effects:e.map(x=>({type:x.type,progress:+(x.rev?1-x.p:x.p).toFixed(3),colour:x.col,reveals:x.reveal,size:x.n,mode:x.dir,easing:x.ease}))}})};
@@ -817,7 +826,41 @@ function setProp(L,k,patch){
     else insertKey(L,k,{...evalLayer(L,k),...patch},$('kEase').value);
   }else Object.assign(L.base,patch);
 }
-function layerCanvas(L,k,v){
+// --- motions: looping effects computed from the frame number, laid over the keyframes (they never change the keys)
+const MOT={
+  spin:{n:'Spin',a:['° per frame',6],p:null},
+  pulse:{n:'Pulse (grow and shrink)',a:['% size',8],p:['frames per beat',12]},
+  bob:{n:'Bob (up and down)',a:['pixels',2],p:['frames per cycle',12]},
+  sway:{n:'Sway (left and right)',a:['pixels',2],p:['frames per cycle',16]},
+  shake:{n:'Shake',a:['pixels',2],p:null},
+  blink:{n:'Fade blink',a:['% fade',60],p:['frames per cycle',8]},
+  pop:{n:'Pop in (bouncy grow)',a:['% overshoot',15],p:['frames to grow',6]},
+  sil:{n:'Silhouette, then reveal',a:['% solid at start',100],p:['frames to reveal',12],col:'#000000'},
+  flash:{n:'Colour flash',a:['% strength',70],p:['frames per flash',24],col:'#ffffff'},
+  shine:{n:'Shine sweep',a:['% brightness',80],p:['frames per sweep cycle',36],col:'#ffffff'}
+};
+function newMotion(type){const d=MOT[type];return{type,amt:d.a[1],period:d.p?d.p[1]:1,delay:0,col:d.col||'#ffffff'}}
+function applyMotions(L,k,v0){
+  const o={v:{...v0},tint:null,shine:null},ms=L.fx||[];if(!ms.length)return o;
+  const t0=L.in?L.in-1:0,v=o.v;
+  for(const m of ms){
+    const t=k-t0-(m.delay||0),P=Math.max(1,m.period||1),A=+m.amt||0,ph=2*Math.PI*t/P;
+    switch(m.type){
+      case'spin':if(t>=0)v.rot+=A*t;break;
+      case'pulse':if(t>=0)v.s*=1+A/100*Math.sin(ph);break;
+      case'bob':if(t>=0)v.y+=A*Math.sin(ph);break;
+      case'sway':if(t>=0)v.x+=A*Math.sin(ph);break;
+      case'shake':if(t>=0){v.x+=Math.round((rnd(k*3.1+L.id*7+1)-.5)*2*A);v.y+=Math.round((rnd(k*5.7+L.id*3+2)-.5)*2*A)}break;
+      case'blink':if(t>=0)v.op*=1-A/100*(.5-.5*Math.cos(ph));break;
+      case'pop':{if(t<0){v.s=0;break}const p=Math.min(1,t/P),c=A*.17;v.s*=1+(c+1)*Math.pow(p-1,3)+c*Math.pow(p-1,2);break}
+      case'sil':{const p=t<0?0:Math.min(1,t/P),a=A*(1-p);if(a>0&&(!o.tint||a>o.tint.amt))o.tint={amt:a,col:m.col||'#000000'};break}
+      case'flash':if(t>=0){const a=A*(.5-.5*Math.cos(ph));if(a>0&&(!o.tint||a>o.tint.amt))o.tint={amt:a,col:m.col||'#ffffff'}}break;
+      case'shine':if(t>=0){const q=(t%P)/P;if(q<1/3)o.shine={p:q*3,amt:A,col:m.col||'#ffffff'}}break;
+    }
+  }
+  return o;
+}
+function layerCanvas(L,k,v,x){
   const[c,g]=mk(S.ow,S.oh);
   let vx=v.x,vy=v.y;
   if(L.snap!==false&&!v.rot){const hw=L.img.width*v.s/2,hh=L.img.height*v.s/2;vx=Math.round(vx-hw)+hw;vy=Math.round(vy-hh)+hh}   // whole-pixel positions: no shimmer while sliding
@@ -826,6 +869,7 @@ function layerCanvas(L,k,v){
   g.drawImage(L.img,-L.img.width/2,-L.img.height/2);g.restore();
   let amt=L.tintAmt||0,col=L.tint;
   if(L.holo){amt=Math.max(amt,85);col=L.tint||'#4df3ff'}
+  if(x&&x.tint&&x.tint.amt>amt){amt=x.tint.amt;col=x.tint.col}
   if(amt>0){g.globalCompositeOperation='source-atop';g.globalAlpha=Math.min(1,amt/100);g.fillStyle=col;g.fillRect(0,0,c.width,c.height);g.globalAlpha=1}
   if(L.holo){
     g.globalCompositeOperation='destination-out';g.fillStyle='rgba(0,0,0,.45)';
@@ -837,14 +881,22 @@ function layerCanvas(L,k,v){
       const gg=c.getContext('2d');gg.clearRect(0,y0,c.width,bh);gg.drawImage(t,sh,y0);
     }
   }
+  if(x&&x.shine){   // bright slanted band sweeping over the object, only where it has pixels
+    const hw=L.img.width*v.s/2,hh=L.img.height*v.s/2,bw=Math.max(3,hw*.35),sh=x.shine;
+    const bx=vx-hw-bw+sh.p*(2*hw+2*bw);
+    g.save();g.globalCompositeOperation='source-atop';g.translate(bx,vy);g.transform(1,0,-.5,1,0,0);g.fillStyle=sh.col;
+    g.globalAlpha=Math.min(1,sh.amt/100*.45);g.fillRect(-bw/2,-hh*1.3,bw,hh*2.6);
+    g.globalAlpha=Math.min(1,sh.amt/100);g.fillRect(-bw*.17,-hh*1.3,bw*.34,hh*2.6);
+    g.restore();
+  }
   g.globalCompositeOperation='source-over';
   return c;
 }
 function paintLayer(g,L,k){
-  const v=evalLayer(L,k);
+  const x=applyMotions(L,k,evalLayer(L,k)),v=x.v;
   const flick=L.holo?(.72+.18*rnd(k*3.7+L.id)):1;
   const a=Math.max(0,Math.min(1,v.op/100))*flick;if(a<=0)return;
-  const lc=layerCanvas(L,k,v);
+  const lc=layerCanvas(L,k,v,x);
   g.save();g.globalAlpha=a;g.globalCompositeOperation=L.blend||'source-over';g.imageSmoothingEnabled=false;g.drawImage(lc,0,0);g.restore();
 }
 async function addLayerFiles(files){
@@ -854,7 +906,7 @@ async function addLayerFiles(files){
     const fit=Math.min(.8*S.oh/img.height,.9*S.ow/img.width);
     const L={id:S.lid++,name:f.name.replace(/\.[^.]+$/,''),img,place:'above',vis:true,in:0,out:0,
       base:{x:S.ow/2,y:S.oh/2,s:fit,rot:0,op:100},keys:[],flip:false,smooth:img.width>S.ow*1.5||img.height>S.oh*1.5,
-      blend:'source-over',tint:'#4df3ff',tintAmt:0,holo:false};
+      blend:'source-over',tint:'#4df3ff',tintAmt:0,holo:false,fx:[]};
     S.layers.push(L);S.lsel=L.id;
   }
   renderLayerUI();renderStrip();draw();
@@ -863,7 +915,7 @@ $('lyAdd').onclick=()=>$('lyFile').click();
 $('lyFile').onchange=e=>{addLayerFiles([...e.target.files]);e.target.value=''};
 $('lyDel').onclick=()=>{const L=selLayer();if(!L)return;S.layers=S.layers.filter(l=>l!==L);S.lsel=S.layers.length?S.layers[S.layers.length-1].id:null;renderLayerUI();renderStrip();draw()};
 $('lyDup').onclick=()=>{const L=selLayer();if(!L)return;
-  const n={...L,id:S.lid++,name:L.name+' copy',base:{...L.base,x:L.base.x+8,y:L.base.y+8},keys:L.keys.map(q=>({...q}))};
+  const n={...L,id:S.lid++,name:L.name+' copy',base:{...L.base,x:L.base.x+8,y:L.base.y+8},keys:L.keys.map(q=>({...q})),fx:(L.fx||[]).map(m=>({...m}))};
   S.layers.push(n);S.lsel=n.id;renderLayerUI();renderStrip();draw()};
 function moveLayer(i,d){const j=i+d;if(j<0||j>=S.layers.length)return;[S.layers[i],S.layers[j]]=[S.layers[j],S.layers[i]]}
 function renderLayerUI(){
@@ -881,11 +933,32 @@ function renderLayerUI(){
   $('lyProps').classList.toggle('hide',!L);$('lyNone').classList.toggle('hide',S.layers.length>0);
   if(L){
     $('lyName').value=L.name;$('lyPlace').value=L.place;$('lyFlip').checked=!!L.flip;$('lySmooth').checked=!!L.smooth;$('lySnap').checked=L.snap!==false;
-    $('lyBlend').value=L.blend||'source-over';$('lyTint').value=L.tint||'#4df3ff';$('lyTintAmt').value=L.tintAmt||0;$('lyHolo').checked=!!L.holo;
+    $('lyBlend').value=L.blend||'source-over';$('lyTint').value=L.tint||'#4df3ff';$('lyTintAmt').value=L.tintAmt||0;$('lyHolo').checked=!!L.holo;$('lyNoFx').checked=!!L.noFx;$('lyNoFx').disabled=L.place==='below';
     $('lyIn').value=L.in||0;$('lyOut').value=L.out||0;
   }
+  renderMotionUI();
   syncProps(true);
 }
+function renderMotionUI(){
+  const box=$('moList');box.innerHTML='';const L=selLayer();if(!L)return;
+  if(!L.fx)L.fx=[];
+  L.fx.forEach((m,i)=>{
+    const d=MOT[m.type]||MOT.pulse,el=document.createElement('div');el.className='mo';
+    el.innerHTML=`<div class="mh"><select data-f="type">${Object.entries(MOT).map(([k,v])=>`<option value="${k}"${k===m.type?' selected':''}>${v.n}</option>`).join('')}</select><button class="mini" data-f="del" title="remove">✕</button></div>
+    <div class="mr"><label>${d.a[0]} <input type="number" data-f="amt" step="1" value="${m.amt}"></label>${d.p?`<label>${d.p[0]} <input type="number" data-f="period" min="1" step="1" value="${m.period}"></label>`:''}<label>starts after <input type="number" data-f="delay" min="0" step="1" value="${m.delay||0}"> fr</label>${d.col?`<label>colour <input type="color" data-f="col" value="${m.col||d.col}" style="padding:0;width:30px;height:22px"></label>`:''}</div>`;
+    el.onchange=e=>{
+      const f=e.target.dataset.f;if(!f||f==='del')return;pushUndo();
+      if(f==='type'){L.fx[i]=newMotion(e.target.value);renderMotionUI()}
+      else if(f==='col')m.col=e.target.value;
+      else m[f]=f==='period'?Math.max(1,Math.floor(+e.target.value||1)):f==='delay'?Math.max(0,Math.floor(+e.target.value||0)):(+e.target.value||0);
+      draw();
+    };
+    el.onclick=e=>{if(e.target.dataset.f==='del'){pushUndo();L.fx.splice(i,1);renderMotionUI();draw()}};
+    box.appendChild(el);
+  });
+}
+$('moType').innerHTML=Object.entries(MOT).map(([k,v])=>`<option value="${k}">${v.n}</option>`).join('');
+$('moAdd').onclick=()=>{const L=selLayer();if(!L)return;pushUndo();(L.fx=L.fx||[]).push(newMotion($('moType').value));renderMotionUI();draw()};
 function syncProps(force){
   const L=selLayer();if(!L)return;
   const k=curK();if(k==null)return;
@@ -905,7 +978,7 @@ const stat=(id,fn)=>$(id).onchange=()=>{const L=selLayer();if(!L)return;fn(L);re
 stat('lyName',L=>L.name=$('lyName').value);stat('lyPlace',L=>L.place=$('lyPlace').value);
 stat('lyFlip',L=>L.flip=$('lyFlip').checked);stat('lySmooth',L=>L.smooth=$('lySmooth').checked);stat('lySnap',L=>L.snap=$('lySnap').checked);
 stat('lyBlend',L=>L.blend=$('lyBlend').value);stat('lyTint',L=>{L.tint=$('lyTint').value});stat('lyTintAmt',L=>L.tintAmt=Math.max(0,Math.min(100,+$('lyTintAmt').value||0)));
-stat('lyHolo',L=>L.holo=$('lyHolo').checked);
+stat('lyHolo',L=>L.holo=$('lyHolo').checked);stat('lyNoFx',L=>L.noFx=$('lyNoFx').checked);
 stat('lyIn',L=>L.in=Math.max(0,Math.floor(+$('lyIn').value||0)));stat('lyOut',L=>L.out=Math.max(0,Math.floor(+$('lyOut').value||0)));
 $('lyRngSel').onclick=()=>{const L=selLayer();if(!L||!needSel())return;const t=targets();L.in=t[0]+1;L.out=t[t.length-1]+1;renderLayerUI();renderStrip();draw()};
 $('lyRngAll').onclick=()=>{const L=selLayer();if(!L)return;L.in=0;L.out=0;renderLayerUI();renderStrip();draw()};
@@ -1011,7 +1084,7 @@ async function loadProject(file){
   S.sel=S.sheets.length?0:-1;S.fxMap=P.fxMap||{};S.durMap=P.durMap||{};S.bgMap=P.bgMap||{};
   S.bgLib=[];for(const b of P.bgLib||[])S.bgLib.push({name:b.name,img:await imgFromData(b.data)});
   S.bgImg=P.backdrop?await imgFromData(P.backdrop):null;
-  S.layers=[];for(const l of P.layers||[]){const{data,...r}=l;S.layers.push({...r,img:await imgFromData(data)})}
+  S.layers=[];for(const l of P.layers||[]){const{data,...r}=l;S.layers.push({...r,fx:r.fx||[],img:await imgFromData(data)})}
   S.lid=P.lid||S.layers.reduce((m,l)=>Math.max(m,l.id+1),1);S.lsel=P.lsel&&S.layers.some(l=>l.id===P.lsel)?P.lsel:(S.layers.length?S.layers[S.layers.length-1].id:null);
   const u=P.ui||{};
   if(u.speed)$('speed').value=u.speed;$('fpsv').textContent=$('speed').value+' fps';
@@ -1026,5 +1099,5 @@ $('openP').onclick=()=>$('projFile').click();
 $('projFile').onchange=e=>{const f=e.target.files[0];e.target.value='';if(f)loadProject(f)};
 renderLayerUI();
 requestAnimationFrame(tick);
-window.FA={S,rebuild,renderList,makeZip,playList,renderComposite,applyFx,durOf,FX,evalLayer,setProp,curK,selLayer,layerVisible,renderLayerUI,loadProject,saveProject,addBlank};
+window.FA={applyMotions,MOT,S,rebuild,renderList,makeZip,playList,renderComposite,applyFx,durOf,FX,evalLayer,setProp,curK,selLayer,layerVisible,renderLayerUI,loadProject,saveProject,addBlank};
 </script></body></html>
