@@ -35,6 +35,14 @@ input[type=range]{padding:0;width:100%}
 .fr em{position:absolute;left:2px;bottom:2px;font:10px/1 system-ui;padding:1px 3px;border-radius:3px;color:#1a1405;background:var(--ac);font-style:normal}
 .fr.on{border-color:var(--ac);box-shadow:0 0 0 1px var(--ac) inset}
 .fr.cur::after{content:"";position:absolute;left:0;right:0;bottom:-6px;height:3px;background:var(--ok);border-radius:2px}
+.tabs{display:flex;gap:4px;margin-top:6px}.tab{flex:1;padding:4px 6px;font-size:12px}.tab.on{background:var(--ac);color:#1a1405;border-color:var(--ac);font-weight:600}
+#scene{overflow:auto;flex:1;padding:8px}
+#scene input[type=number]{width:64px}#scene input[type=text]{width:100%}
+.ly{display:flex;align-items:center;gap:4px;padding:3px 4px;border:1px solid var(--ln);border-radius:6px;margin-bottom:3px;background:#141824;cursor:pointer}
+.ly.on{border-color:var(--ac)}.ly .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ly.off .nm{opacity:.45}
+.fr .kd{position:absolute;right:2px;top:0;color:#ffb020;font:13px/1 system-ui;text-shadow:0 0 2px #000}
+.fr .rg{position:absolute;left:0;right:0;bottom:0;height:3px;background:#4aa3ff}
+#cv{touch-action:none}
 #bar{border-top:1px solid var(--ln);background:var(--pn);padding:8px 12px;max-height:46vh;overflow:auto}
 .big{font-size:15px;padding:6px 14px}
 #empty{color:var(--mu);text-align:center;padding:24px}
@@ -48,12 +56,51 @@ input[type=range]{padding:0;width:100%}
     <h1>Frame Animator</h1>
     <div class="row">
       <button class="pri" id="add">Add sheet(s)…</button>
-      <button id="clear">Clear all</button>
+      <button id="clear">Clear sheets</button>
     </div>
-    <div class="hint">Add one or more sprite sheets. For each, set the frame size (or columns and rows) and the frame count. They play one after another.</div>
+    <div class="row">
+      <button id="saveP" title="Save everything (sheets, backgrounds, layers, keys, effects) to one file">💾 Save project</button>
+      <button id="openP">Open project…</button>
+      <input type="file" id="projFile" accept=".json,application/json" hidden>
+    </div>
+    <div class="tabs"><button class="tab on" data-tab="sheets">Sheets</button><button class="tab" data-tab="scene">Scene: backgrounds + layers</button></div>
     <input type="file" id="file" accept="image/*" multiple hidden>
   </header>
   <div id="list"><div id="empty">No sheets yet.<br>Drop PNG files here or click "Add sheet(s)".</div></div>
+  <div id="scene" class="hide">
+    <div class="grp"><div class="t">Blank timeline</div>
+      <div class="row"><label>Width <input type="number" id="blW" value="256" min="1"></label><label>Height <input type="number" id="blH" value="160" min="1"></label><label>Frames <input type="number" id="blN" value="24" min="1" max="999"></label></div>
+      <div class="row"><button id="blAdd" class="pri">Add blank frames</button></div>
+      <div class="hint">Use this when a scene is made only of backgrounds and layers (no sprite sheet).</div></div>
+    <div class="grp"><div class="t">Backgrounds</div>
+      <div class="row"><button id="bgAll" class="pri">Import → all frames</button><button id="bgSel">Import → selected frames</button></div>
+      <div class="row"><label>Fit <select id="bgFit"><option value="cover">Cover</option><option value="contain">Contain</option><option value="stretch">Stretch</option></select></label>
+        <label>Library <select id="bgLib" style="max-width:130px"></select></label></div>
+      <div class="row"><button id="bgUseSel">Use for selected</button><button id="bgUseAll">Use for all</button><button id="bgClrSel">Clear selected</button><button id="bgClrAll">Clear all</button></div>
+      <input type="file" id="bgPick" accept="image/*" hidden>
+      <div class="hint">A background sits behind everything. Frames with transparency show it.</div></div>
+    <div class="grp"><div class="t">Layers (top of the list = in front)</div>
+      <div class="row"><button id="lyAdd" class="pri">Import object…</button><button id="lyDup">Duplicate</button><button id="lyDel">Delete</button></div>
+      <input type="file" id="lyFile" accept="image/*" multiple hidden>
+      <div id="lyList"></div>
+      <div id="lyNone" class="hint">No layers yet. Import a PNG (a character, an item…) and drag it in the preview.</div>
+      <div id="lyProps" class="hide">
+        <div class="row"><input type="text" id="lyName"></div>
+        <div class="row"><label>Place <select id="lyPlace"><option value="above">In front of the frames</option><option value="below">Behind the frames</option></select></label></div>
+        <div class="row"><label>X <input type="number" id="lyX" step="1"></label><label>Y <input type="number" id="lyY" step="1"></label><label>Scale % <input type="number" id="lyS" step="0.5" min="0.1"></label></div>
+        <div class="row"><label>Rotation ° <input type="number" id="lyRot" step="1"></label><label>Opacity % <input type="number" id="lyOp" min="0" max="100" step="5"></label></div>
+        <div class="row"><label><input type="checkbox" id="lyFlip"> flip</label><label><input type="checkbox" id="lySmooth"> smooth scaling</label><label>Blend <select id="lyBlend"><option value="source-over">Normal</option><option value="screen">Screen</option><option value="lighter">Add</option><option value="multiply">Multiply</option></select></label></div>
+        <div class="row"><label>Tint <input type="color" id="lyTint" value="#4df3ff" style="padding:0;width:34px;height:26px"></label><label><input type="number" id="lyTintAmt" min="0" max="100" step="5" value="0"> %</label><label><input type="checkbox" id="lyHolo"> hologram look</label></div>
+        <div class="row"><label>Visible from frame <input type="number" id="lyIn" min="0" value="0"></label><label>to <input type="number" id="lyOut" min="0" value="0"></label></div>
+        <div class="row"><button id="lyRngSel">Use selected frames</button><button id="lyRngAll">Whole timeline</button><span class="hint">0 = no limit</span></div>
+        <div class="grp"><div class="t">Keyframes (like a video editor)</div>
+          <div class="row"><button id="kAdd" class="fx">◆ Add key here (K)</button><button id="kDel">Delete key</button></div>
+          <div class="row"><button id="kPrev">◀ Prev key</button><button id="kNext">Next key ▶</button><label>Easing <select id="kEase"><option value="lin">Linear</option><option value="in">Ease in</option><option value="out">Ease out</option><option value="io">Ease in-out</option><option value="hold">Hold (jump)</option></select></label></div>
+          <div class="row"><button id="kClear">Clear all keys</button><span class="hint" id="kInfo"></span></div>
+          <div class="hint">Add a key, go to another frame, then move, scale or rotate the layer: a new key is made. Between keys it animates by itself.</div></div>
+      </div>
+    </div>
+  </div>
 </div>
 <div id="main">
   <div id="stage"><canvas id="cv" width="256" height="160"></canvas></div>
@@ -127,6 +174,7 @@ input[type=range]{padding:0;width:100%}
       <label>sheet columns <input type="number" id="ecols" value="4" min="1" max="64"></label>
       <label><input type="checkbox" id="bake"> include background</label>
       <label><input type="checkbox" id="bakefx" checked> include effects</label>
+      <label><input type="checkbox" id="bakel" checked> include layers + imported backgrounds</label>
       <button id="export" class="pri">Frame sheet (PNG)</button>
       <button id="exportz" class="pri">Separate frames (ZIP)</button>
       <button id="exportj">Timing + effects (JSON)</button>
@@ -138,10 +186,13 @@ input[type=range]{padding:0;width:100%}
 const $=id=>document.getElementById(id);
 const cv=$('cv'),cx=cv.getContext('2d');
 const S={sheets:[],sel:-1,pick:new Set(),anchor:-1,cur:0,acc:0,dir:1,playing:false,last:0,bgImg:null,frames:[],ow:256,oh:160,
-  fxMap:{},durMap:{}};
+  fxMap:{},durMap:{},bgLib:[],bgMap:{},layers:[],lsel:null,lid:1,bgTarget:'all',drag:null};
 const key=f=>f.si+':'+f.i;   // effects and durations belong to a sheet cell
 
-function loadImage(file){return new Promise((ok,no)=>{const u=URL.createObjectURL(file),im=new Image();im.onload=()=>ok(im);im.onerror=no;im.src=u})}
+function readData(file){return new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(r.result);r.onerror=no;r.readAsDataURL(file)})}
+function imgFromData(u){return new Promise((ok,no)=>{const im=new Image();im.onload=()=>{im._data=u;ok(im)};im.onerror=no;im.src=u})}
+async function loadImage(file){return imgFromData(await readData(file))}
+const esc=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 async function addFiles(files){
   for(const f of files){ if(!/^image\//.test(f.type)) continue;
     const img=await loadImage(f);
@@ -153,9 +204,9 @@ async function addFiles(files){
 }
 $('add').onclick=()=>$('file').click();
 $('file').onchange=e=>{addFiles([...e.target.files]);e.target.value=''};
-$('clear').onclick=()=>{S.sheets=[];S.sel=-1;S.fxMap={};S.durMap={};renderList();rebuild()};
+$('clear').onclick=()=>{S.sheets=[];S.sel=-1;S.fxMap={};S.durMap={};S.bgMap={};renderList();rebuild()};
 addEventListener('dragover',e=>e.preventDefault());
-addEventListener('drop',e=>{e.preventDefault();addFiles([...e.dataTransfer.files])});
+addEventListener('drop',e=>{e.preventDefault();const fs=[...e.dataTransfer.files];const pj=fs.find(f=>/\.json$/i.test(f.name));if(pj){loadProject(pj);return}addFiles(fs)});
 
 function fromCR(s){s.fw=Math.max(1,Math.floor(s.img.width/s.cols));s.fh=Math.max(1,Math.floor(s.img.height/s.rows))}
 function fromSize(s){s.cols=Math.max(1,Math.floor(s.img.width/s.fw));s.rows=Math.max(1,Math.floor(s.img.height/s.fh))}
@@ -334,15 +385,19 @@ function applyFx(src,dst,e,k){
   return c;
 }
 // one finished picture of frame k: background + frame (+ its effects)
-function renderComposite(k,withBg,withFx,depth=0){
+function renderComposite(k,withBg,withFx,withLayers=true){
   const[c,g]=mk(S.ow,S.oh);
+  const f=S.frames[k];
   if(withBg)bgFill(g,c.width,c.height);
-  drawFrame(g,S.frames[k],0,0);
+  if(withLayers){const b=S.bgMap[key(f)];if(b&&S.bgLib[b.i])drawFit(g,S.bgLib[b.i].img,b.fit,c.width,c.height)}
+  if(withLayers)for(const L of S.layers)if(L.place==='below'&&layerVisible(L,k))paintLayer(g,L,k);
+  drawFrame(g,f,0,0);
+  if(withLayers)for(const L of S.layers)if(L.place!=='below'&&layerVisible(L,k))paintLayer(g,L,k);
   let out=c;
-  const list=withFx?(S.fxMap[key(S.frames[k])]||[]):[];
+  const list=withFx?(S.fxMap[key(f)]||[]):[];
   if(list.length){
     let dst=null;
-    if(list.some(e=>e.reveal==='next'||e.type==='crossfade'))dst=renderComposite(Math.min(S.frames.length-1,k+1),withBg,false);
+    if(list.some(e=>e.reveal==='next'||e.type==='crossfade'))dst=renderComposite(Math.min(S.frames.length-1,k+1),withBg,false,withLayers);
     for(const e of list)out=applyFx(out,dst,e,k);
   }
   return out;
@@ -362,9 +417,14 @@ function renderStrip(){
   S.frames.forEach((f,k)=>{
     const d=document.createElement('div');d.className='fr';
     const c=document.createElement('canvas');c.width=S.ow;c.height=S.oh;
-    const g=c.getContext('2d');g.imageSmoothingEnabled=false;drawFrame(g,f,0,0);
-    const i=document.createElement('i');i.textContent=k+1;
+    const g=c.getContext('2d');g.imageSmoothingEnabled=false;g.drawImage(renderComposite(k,false,false,true),0,0);
+    const i=document.createElement('i');i.textContent=(k+1)+(S.bgMap[key(f)]?' · bg':'');
     d.append(c,i);
+    const SL=selLayer();
+    if(SL){
+      if(layerVisible(SL,k)){const r=document.createElement('span');r.className='rg';d.appendChild(r)}
+      if(SL.keys.some(q=>q.k===k)){const kd=document.createElement('span');kd.className='kd';kd.textContent='◆';d.appendChild(kd)}
+    }
     const nfx=(S.fxMap[key(f)]||[]).length;
     if(nfx){const b=document.createElement('b');b.textContent='fx'+(nfx>1?'×'+nfx:'');b.title=(S.fxMap[key(f)]).map(e=>FX[e.type].name).join(', ');d.appendChild(b)}
     const dm=S.durMap[key(f)];
@@ -385,13 +445,15 @@ function draw(){
   if(!total){$('info').textContent='no frames';$('selinfo').textContent='';return}
   const pl=playList(),n=pl.length;S.cur=Math.min(Math.max(0,S.cur),n-1);
   const k=pl[S.cur];
-  cx.drawImage(renderComposite(k,true,true),0,0);
+  cx.drawImage(renderComposite(k,true,true,true),0,0);
+  drawHandles(k);
   $('scrub').max=Math.max(0,n-1);$('scrub').value=S.cur;
   const tot=S.frames.reduce((a,_,q)=>a+durOf(q),0);
   $('info').textContent=`frame ${k+1} / ${total}  ·  ${Math.round(durOf(k))} ms  ·  total ${(tot/1000).toFixed(2)} s  ·  ${S.ow}×${S.oh}px`;
   $('selinfo').textContent=S.pick.size?`${S.pick.size} frame${S.pick.size>1?'s':''} selected`:'no frames selected (exports everything)';
   stripEls.forEach((d,q)=>{d.classList.toggle('on',S.pick.has(q));d.classList.toggle('cur',q===k)});
   const cur=stripEls[k];if(cur&&S.playing)cur.scrollIntoView({block:'nearest',inline:'nearest'});
+  syncProps();
 }
 function applyZoom(){
   const z=$('zoom').value;let sc;
@@ -450,7 +512,7 @@ $('snone').onclick=()=>{S.pick.clear();S.anchor=-1;draw()};
 $('rmsel').onclick=()=>removeFrames([...S.pick]);
 $('rmempty').onclick=()=>{
   const bad=[],[t,g]=mk(S.ow,S.oh);
-  S.frames.forEach((f,k)=>{g.clearRect(0,0,t.width,t.height);drawFrame(g,f,0,0);const d=g.getImageData(0,0,t.width,t.height).data;let any=false;for(let q=3;q<d.length;q+=4)if(d[q]){any=true;break}if(!any)bad.push(k)});
+  S.frames.forEach((f,k)=>{g.clearRect(0,0,t.width,t.height);g.drawImage(renderComposite(k,false,false,true),0,0);const d=g.getImageData(0,0,t.width,t.height).data;let any=false;for(let q=3;q<d.length;q+=4)if(d[q]){any=true;break}if(!any)bad.push(k)});
   if(!bad.length){$('selinfo').textContent='no empty frames found';return}
   removeFrames(bad);
 };
@@ -497,7 +559,7 @@ $('fxClearAll').onclick=()=>{S.fxMap={};renderStrip();draw()};
 
 // ---------------- export
 function exportIdx(){return S.pick.size?[...S.pick].sort((x,y)=>x-y):S.frames.map((_,i)=>i)}
-function frameCanvas(k){return renderComposite(k,$('bake').checked,$('bakefx').checked)}
+function frameCanvas(k){return renderComposite(k,$('bake').checked,$('bakefx').checked,$('bakel').checked)}
 function download(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),2000)}
 $('export').onclick=()=>{
   const ids=exportIdx(),n=ids.length;if(!n)return;
@@ -538,10 +600,288 @@ $('exportz').onclick=async()=>{
 };
 $('exportj').onclick=()=>{
   const ids=exportIdx();
-  const out={frameWidth:S.ow,frameHeight:S.oh,defaultMs:Math.round(baseMs()),frames:ids.map((k,q)=>{const f=S.frames[k];const e=S.fxMap[key(f)]||[];
+  const out={frameWidth:S.ow,frameHeight:S.oh,defaultMs:Math.round(baseMs()),
+    layers:S.layers.map(L=>({name:L.name,place:L.place,visible:L.vis,fromFrame:L.in,toFrame:L.out,base:L.base,flip:L.flip,blend:L.blend,tint:L.tintAmt?L.tint:null,hologram:L.holo,
+      keys:L.keys.map(q=>({frame:q.k+1,x:+q.x.toFixed(2),y:+q.y.toFixed(2),scalePercent:+(q.s*100).toFixed(2),rotation:+q.rot.toFixed(2),opacity:+q.op.toFixed(2),easing:q.ease}))})),
+    frames:ids.map((k,q)=>{const f=S.frames[k];const e=S.fxMap[key(f)]||[];
     return{index:q,sheet:S.sheets[f.si].name,cell:f.i,durationMs:Math.round(durOf(k)),effects:e.map(x=>({type:x.type,progress:+(x.rev?1-x.p:x.p).toFixed(3),colour:x.col,reveals:x.reveal,size:x.n,mode:x.dir,easing:x.ease}))}})};
   download(new Blob([JSON.stringify(out,null,2)],{type:'application/json'}),'timing_and_effects.json');
 };
+
+// ================= backgrounds, layers, keyframes, project =================
+function drawFit(g,img,mode,W,H){
+  const iw=img.width,ih=img.height;let dw,dh;
+  if(mode==='stretch'){dw=W;dh=H}
+  else{const sc=mode==='contain'?Math.min(W/iw,H/ih):Math.max(W/iw,H/ih);dw=iw*sc;dh=ih*sc}
+  g.save();g.imageSmoothingEnabled=dw<iw;g.imageSmoothingQuality='high';
+  g.drawImage(img,(W-dw)/2,(H-dh)/2,dw,dh);g.restore();
+}
+// --- tabs
+document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x===b));
+  $('list').classList.toggle('hide',b.dataset.tab!=='sheets');
+  $('scene').classList.toggle('hide',b.dataset.tab!=='scene');
+});
+// --- blank timeline
+function addBlank(w,h,n){
+  w=Math.max(1,Math.floor(w));h=Math.max(1,Math.floor(h));n=Math.max(1,Math.min(999,Math.floor(n)));
+  const cols=Math.min(n,16),rows=Math.ceil(n/cols),c=document.createElement('canvas');
+  c.width=cols*w;c.height=rows*h;
+  S.sheets.push({name:`blank ${w}x${h}`,img:c,blank:{w,h,n},cols,rows,fw:w,fh:h,count:n,start:0,reverse:false,hold:0,skip:new Set()});
+  S.sel=S.sheets.length-1;renderList();rebuild();
+}
+$('blAdd').onclick=()=>addBlank(+$('blW').value||256,+$('blH').value||160,+$('blN').value||24);
+// --- backgrounds
+function refreshBgLib(){
+  const sel=$('bgLib');sel.innerHTML='';
+  S.bgLib.forEach((b,i)=>{const o=document.createElement('option');o.value=i;o.textContent=b.name;sel.appendChild(o)});
+  if(S.bgLib.length)sel.value=S.bgLib.length-1;
+}
+function bgTargets(which){return which==='all'?S.frames.map((_,i)=>i):targets()}
+function applyBg(i,which){
+  const ks=bgTargets(which);if(!ks.length||!S.bgLib[i])return false;
+  for(const k of ks)S.bgMap[key(S.frames[k])]={i,fit:$('bgFit').value};
+  renderStrip();draw();return true;
+}
+$('bgAll').onclick=()=>{if(!S.frames.length){$('selinfo').textContent='add sheets or blank frames first';return}S.bgTarget='all';$('bgPick').click()};
+$('bgSel').onclick=()=>{if(!needSel())return;S.bgTarget='sel';$('bgPick').click()};
+$('bgPick').onchange=async e=>{
+  const f=e.target.files[0];e.target.value='';if(!f)return;
+  const img=await loadImage(f);S.bgLib.push({name:f.name,img});refreshBgLib();
+  applyBg(S.bgLib.length-1,S.bgTarget);
+};
+$('bgUseSel').onclick=()=>{if(needSel())applyBg(+$('bgLib').value,'sel')};
+$('bgUseAll').onclick=()=>applyBg(+$('bgLib').value,'all');
+$('bgClrSel').onclick=()=>{if(!needSel())return;for(const k of targets())delete S.bgMap[key(S.frames[k])];renderStrip();draw()};
+$('bgClrAll').onclick=()=>{S.bgMap={};renderStrip();draw()};
+
+// --- layers
+const selLayer=()=>S.layers.find(l=>l.id===S.lsel)||null;
+function curK(){const pl=playList();if(!pl.length)return null;S.cur=Math.min(Math.max(0,S.cur),pl.length-1);return pl[S.cur]}
+function layerVisible(L,k){return L.vis&&(!L.in||k+1>=L.in)&&(!L.out||k+1<=L.out)}
+const PROPS=['x','y','s','rot','op'];
+function evalLayer(L,k){
+  const ks=L.keys;
+  if(!ks.length)return{...L.base};
+  const pk=q=>({x:q.x,y:q.y,s:q.s,rot:q.rot,op:q.op});
+  if(k<=ks[0].k)return pk(ks[0]);
+  const last=ks[ks.length-1];if(k>=last.k)return pk(last);
+  let i=0;while(i<ks.length-1&&ks[i+1].k<=k)i++;
+  const a=ks[i],b=ks[i+1];let t=(k-a.k)/(b.k-a.k);
+  const ez=a.ease||'lin';t=ez==='hold'?0:EASE[ez](t);
+  const o={};for(const p of PROPS)o[p]=a[p]+(b[p]-a[p])*t;return o;
+}
+function insertKey(L,k,vals,ease){
+  const ex=L.keys.find(q=>q.k===k);
+  if(ex){Object.assign(ex,vals);if(ease)ex.ease=ease;return ex}
+  const q={k,x:vals.x,y:vals.y,s:vals.s,rot:vals.rot,op:vals.op,ease:ease||'lin'};
+  L.keys.push(q);L.keys.sort((a,b)=>a.k-b.k);return q;
+}
+// changing a value: edits the key on this frame when the layer is animated, otherwise its fixed position
+function setProp(L,k,patch){
+  if(L.keys.length){
+    const ex=L.keys.find(q=>q.k===k);
+    if(ex)Object.assign(ex,patch);
+    else insertKey(L,k,{...evalLayer(L,k),...patch},$('kEase').value);
+  }else Object.assign(L.base,patch);
+}
+function layerCanvas(L,k,v){
+  const[c,g]=mk(S.ow,S.oh);
+  g.save();g.translate(v.x,v.y);g.rotate(v.rot*Math.PI/180);g.scale(L.flip?-v.s:v.s,v.s);
+  g.imageSmoothingEnabled=!!L.smooth;g.imageSmoothingQuality='high';
+  g.drawImage(L.img,-L.img.width/2,-L.img.height/2);g.restore();
+  let amt=L.tintAmt||0,col=L.tint;
+  if(L.holo){amt=Math.max(amt,85);col=L.tint||'#4df3ff'}
+  if(amt>0){g.globalCompositeOperation='source-atop';g.globalAlpha=Math.min(1,amt/100);g.fillStyle=col;g.fillRect(0,0,c.width,c.height);g.globalAlpha=1}
+  if(L.holo){
+    g.globalCompositeOperation='destination-out';g.fillStyle='rgba(0,0,0,.45)';
+    for(let y=0;y<c.height;y+=2)g.fillRect(0,y,c.width,1);
+    g.globalCompositeOperation='source-over';
+    if(rnd(k*5.3+L.id)>.82){ // short horizontal glitch band
+      const bh=Math.max(2,Math.round(c.height*.06)),y0=Math.floor(rnd(k*2.1+L.id)*(c.height-bh)),sh=Math.round((rnd(k*9.7)-.5)*Math.max(4,c.width*.03));
+      const[t,tg]=mk(c.width,bh);tg.drawImage(c,0,y0,c.width,bh,0,0,c.width,bh);
+      const gg=c.getContext('2d');gg.clearRect(0,y0,c.width,bh);gg.drawImage(t,sh,y0);
+    }
+  }
+  g.globalCompositeOperation='source-over';
+  return c;
+}
+function paintLayer(g,L,k){
+  const v=evalLayer(L,k);
+  const flick=L.holo?(.72+.18*rnd(k*3.7+L.id)):1;
+  const a=Math.max(0,Math.min(1,v.op/100))*flick;if(a<=0)return;
+  const lc=layerCanvas(L,k,v);
+  g.save();g.globalAlpha=a;g.globalCompositeOperation=L.blend||'source-over';g.imageSmoothingEnabled=false;g.drawImage(lc,0,0);g.restore();
+}
+async function addLayerFiles(files){
+  for(const f of files){
+    if(!/^image\//.test(f.type))continue;
+    const img=await loadImage(f);
+    const fit=Math.min(.8*S.oh/img.height,.9*S.ow/img.width);
+    const L={id:S.lid++,name:f.name.replace(/\.[^.]+$/,''),img,place:'above',vis:true,in:0,out:0,
+      base:{x:S.ow/2,y:S.oh/2,s:fit,rot:0,op:100},keys:[],flip:false,smooth:img.width>S.ow*1.5||img.height>S.oh*1.5,
+      blend:'source-over',tint:'#4df3ff',tintAmt:0,holo:false};
+    S.layers.push(L);S.lsel=L.id;
+  }
+  renderLayerUI();renderStrip();draw();
+}
+$('lyAdd').onclick=()=>$('lyFile').click();
+$('lyFile').onchange=e=>{addLayerFiles([...e.target.files]);e.target.value=''};
+$('lyDel').onclick=()=>{const L=selLayer();if(!L)return;S.layers=S.layers.filter(l=>l!==L);S.lsel=S.layers.length?S.layers[S.layers.length-1].id:null;renderLayerUI();renderStrip();draw()};
+$('lyDup').onclick=()=>{const L=selLayer();if(!L)return;
+  const n={...L,id:S.lid++,name:L.name+' copy',base:{...L.base,x:L.base.x+8,y:L.base.y+8},keys:L.keys.map(q=>({...q}))};
+  S.layers.push(n);S.lsel=n.id;renderLayerUI();renderStrip();draw()};
+function moveLayer(i,d){const j=i+d;if(j<0||j>=S.layers.length)return;[S.layers[i],S.layers[j]]=[S.layers[j],S.layers[i]]}
+function renderLayerUI(){
+  const box=$('lyList');box.innerHTML='';
+  for(let i=S.layers.length-1;i>=0;i--){
+    const L=S.layers[i],d=document.createElement('div');
+    d.className='ly'+(L.id===S.lsel?' on':'')+(L.vis?'':' off');
+    d.innerHTML=`<button class="mini" data-a="eye" title="show / hide">${L.vis?'●':'○'}</button><span class="nm">${esc(L.name)}</span><span class="hint">${L.place==='below'?'behind':'front'}${L.keys.length?' · ◆'+L.keys.length:''}</span><button class="mini" data-a="up" title="bring forward">↑</button><button class="mini" data-a="dn" title="send back">↓</button>`;
+    d.onclick=e=>{const a=e.target.closest('button')?.dataset.a;
+      if(a==='eye')L.vis=!L.vis;else if(a==='up')moveLayer(i,1);else if(a==='dn')moveLayer(i,-1);else S.lsel=L.id;
+      renderLayerUI();renderStrip();draw()};
+    box.appendChild(d);
+  }
+  const L=selLayer();
+  $('lyProps').classList.toggle('hide',!L);$('lyNone').classList.toggle('hide',S.layers.length>0);
+  if(L){
+    $('lyName').value=L.name;$('lyPlace').value=L.place;$('lyFlip').checked=!!L.flip;$('lySmooth').checked=!!L.smooth;
+    $('lyBlend').value=L.blend||'source-over';$('lyTint').value=L.tint||'#4df3ff';$('lyTintAmt').value=L.tintAmt||0;$('lyHolo').checked=!!L.holo;
+    $('lyIn').value=L.in||0;$('lyOut').value=L.out||0;
+  }
+  syncProps(true);
+}
+function syncProps(force){
+  const L=selLayer();if(!L)return;
+  const k=curK();if(k==null)return;
+  const v=evalLayer(L,k),ae=document.activeElement&&document.activeElement.id;
+  const set=(id,val)=>{if(force||ae!==id)$(id).value=val};
+  set('lyX',+v.x.toFixed(1));set('lyY',+v.y.toFixed(1));set('lyS',+(v.s*100).toFixed(1));set('lyRot',+v.rot.toFixed(1));set('lyOp',+v.op.toFixed(0));
+  const here=L.keys.some(q=>q.k===k);
+  $('kInfo').textContent=L.keys.length?`${L.keys.length} key${L.keys.length>1?'s':''} · ${here?'key on this frame':'no key on this frame'}`:'not animated yet';
+}
+const numField=(id,fn)=>$(id).onchange=()=>{const L=selLayer(),k=curK();if(!L||k==null)return;const had=L.keys.length;fn(L,k,+$(id).value);if(L.keys.length!==had||had)renderStrip();renderLayerUI();draw()};
+numField('lyX',(L,k,v)=>setProp(L,k,{x:v}));
+numField('lyY',(L,k,v)=>setProp(L,k,{y:v}));
+numField('lyS',(L,k,v)=>setProp(L,k,{s:Math.max(.001,v/100)}));
+numField('lyRot',(L,k,v)=>setProp(L,k,{rot:v}));
+numField('lyOp',(L,k,v)=>setProp(L,k,{op:Math.max(0,Math.min(100,v))}));
+const stat=(id,fn)=>$(id).onchange=()=>{const L=selLayer();if(!L)return;fn(L);renderLayerUI();renderStrip();draw()};
+stat('lyName',L=>L.name=$('lyName').value);stat('lyPlace',L=>L.place=$('lyPlace').value);
+stat('lyFlip',L=>L.flip=$('lyFlip').checked);stat('lySmooth',L=>L.smooth=$('lySmooth').checked);
+stat('lyBlend',L=>L.blend=$('lyBlend').value);stat('lyTint',L=>{L.tint=$('lyTint').value});stat('lyTintAmt',L=>L.tintAmt=Math.max(0,Math.min(100,+$('lyTintAmt').value||0)));
+stat('lyHolo',L=>L.holo=$('lyHolo').checked);
+stat('lyIn',L=>L.in=Math.max(0,Math.floor(+$('lyIn').value||0)));stat('lyOut',L=>L.out=Math.max(0,Math.floor(+$('lyOut').value||0)));
+$('lyRngSel').onclick=()=>{const L=selLayer();if(!L||!needSel())return;const t=targets();L.in=t[0]+1;L.out=t[t.length-1]+1;renderLayerUI();renderStrip();draw()};
+$('lyRngAll').onclick=()=>{const L=selLayer();if(!L)return;L.in=0;L.out=0;renderLayerUI();renderStrip();draw()};
+// --- keyframes
+function gotoFrame(k){const q=playList().indexOf(k);if(q<0)return;setPlay(false);S.cur=q;S.acc=0;draw()}
+function addKeyHere(){const L=selLayer(),k=curK();if(!L||k==null)return;insertKey(L,k,evalLayer(L,k),$('kEase').value);renderLayerUI();renderStrip();draw()}
+$('kAdd').onclick=addKeyHere;
+$('kDel').onclick=()=>{const L=selLayer(),k=curK();if(!L||k==null)return;const i=L.keys.findIndex(q=>q.k===k);if(i<0)return;
+  const q=L.keys[i];L.keys.splice(i,1);if(!L.keys.length)L.base={x:q.x,y:q.y,s:q.s,rot:q.rot,op:q.op};
+  renderLayerUI();renderStrip();draw()};
+$('kPrev').onclick=()=>{const L=selLayer(),k=curK();if(!L||k==null)return;const p=L.keys.filter(q=>q.k<k).pop();if(p)gotoFrame(p.k)};
+$('kNext').onclick=()=>{const L=selLayer(),k=curK();if(!L||k==null)return;const n=L.keys.find(q=>q.k>k);if(n)gotoFrame(n.k)};
+$('kClear').onclick=()=>{const L=selLayer(),k=curK();if(!L||k==null)return;L.base=evalLayer(L,k);L.keys=[];renderLayerUI();renderStrip();draw()};
+$('kEase').onchange=()=>{const L=selLayer(),k=curK();if(!L||k==null)return;const q=L.keys.find(q=>q.k===k);if(q){q.ease=$('kEase').value;draw()}};
+addEventListener('keydown',e=>{if(e.target.tagName==='INPUT'||e.target.tagName==='SELECT'||e.target.tagName==='TEXTAREA')return;if(e.code==='KeyK'){e.preventDefault();addKeyHere()}});
+// --- preview: select, drag, scale, rotate
+const toCv=e=>{const r=cv.getBoundingClientRect();return{x:(e.clientX-r.left)*cv.width/r.width,y:(e.clientY-r.top)*cv.height/r.height}};
+const viewScale=()=>cv.clientWidth/cv.width||1;
+function layerBox(L,v){return{w:L.img.width*v.s,h:L.img.height*v.s}}
+function hitBody(L,k,p){
+  const v=evalLayer(L,k),a=-v.rot*Math.PI/180,dx=p.x-v.x,dy=p.y-v.y;
+  const rx=dx*Math.cos(a)-dy*Math.sin(a),ry=dx*Math.sin(a)+dy*Math.cos(a),b=layerBox(L,v);
+  return Math.abs(rx)<=b.w/2&&Math.abs(ry)<=b.h/2;
+}
+function handlePts(L,v){
+  const b=layerBox(L,v),r=v.rot*Math.PI/180,cs=Math.cos(r),sn=Math.sin(r),off=18/viewScale();
+  const rot=(x,y)=>({x:v.x+x*cs-y*sn,y:v.y+x*sn+y*cs});
+  const inside=p=>p.x>=off/2&&p.y>=off/2&&p.x<=S.ow-off/2&&p.y<=S.oh-off/2;
+  let rh=rot(0,-b.h/2-off);                       // above the layer
+  if(!inside(rh))rh=rot(0,b.h/2+off);              // else below it
+  if(!inside(rh))rh=rot(0,-b.h/2+off);             // else inside its top edge
+  return{scale:rot(b.w/2,b.h/2),rotate:rh};
+}
+function hitHandle(L,k,p){
+  const v=evalLayer(L,k),h=handlePts(L,v),r=10/viewScale();
+  for(const n of['scale','rotate'])if(Math.hypot(p.x-h[n].x,p.y-h[n].y)<=r)return n;
+  return null;
+}
+function drawHandles(k){
+  const L=selLayer();if(!L||S.playing||!layerVisible(L,k)||!$('scene')||$('scene').classList.contains('hide'))return;
+  const v=evalLayer(L,k),b=layerBox(L,v),vs=viewScale(),h=handlePts(L,v);
+  cx.save();cx.translate(v.x,v.y);cx.rotate(v.rot*Math.PI/180);
+  cx.lineWidth=1/vs;cx.strokeStyle='#ffb020';cx.setLineDash([4/vs,3/vs]);cx.strokeRect(-b.w/2,-b.h/2,b.w,b.h);cx.setLineDash([]);
+  cx.restore();
+  cx.save();cx.fillStyle='#ffb020';cx.strokeStyle='#000';cx.lineWidth=1/vs;
+  const sz=8/vs;cx.fillRect(h.scale.x-sz/2,h.scale.y-sz/2,sz,sz);cx.strokeRect(h.scale.x-sz/2,h.scale.y-sz/2,sz,sz);
+  cx.beginPath();cx.arc(h.rotate.x,h.rotate.y,sz/2,0,7);cx.fill();cx.stroke();cx.restore();
+}
+cv.addEventListener('pointerdown',e=>{
+  const k=curK();if(k==null||!S.layers.length)return;
+  const p=toCv(e);let L=selLayer(),mode=null;
+  if(L&&layerVisible(L,k)){mode=hitHandle(L,k,p)}
+  if(!mode){
+    const order=[...S.layers.filter(l=>l.place!=='below')].reverse().concat([...S.layers.filter(l=>l.place==='below')].reverse());
+    const hit=order.find(l=>layerVisible(l,k)&&hitBody(l,k,p));
+    if(!hit){S.lsel=null;renderLayerUI();renderStrip();draw();return}
+    L=hit;mode='move';S.lsel=L.id;renderLayerUI();renderStrip();
+  }
+  setPlay(false);
+  S.drag={mode,L,k,p0:p,v0:evalLayer(L,k)};cv.setPointerCapture(e.pointerId);draw();e.preventDefault();
+});
+cv.addEventListener('pointermove',e=>{
+  const d=S.drag;if(!d)return;const p=toCv(e),v0=d.v0;
+  if(d.mode==='move')setProp(d.L,d.k,{x:v0.x+p.x-d.p0.x,y:v0.y+p.y-d.p0.y});
+  else if(d.mode==='scale'){const r=Math.hypot(p.x-v0.x,p.y-v0.y)/Math.max(1e-6,Math.hypot(d.p0.x-v0.x,d.p0.y-v0.y));setProp(d.L,d.k,{s:Math.max(.001,v0.s*r)})}
+  else{const a1=Math.atan2(p.y-v0.y,p.x-v0.x),a0=Math.atan2(d.p0.y-v0.y,d.p0.x-v0.x);setProp(d.L,d.k,{rot:v0.rot+(a1-a0)*180/Math.PI})}
+  draw();
+});
+const endDrag=()=>{if(!S.drag)return;S.drag=null;renderLayerUI();renderStrip();draw()};
+cv.addEventListener('pointerup',endDrag);cv.addEventListener('pointercancel',endDrag);
+
+// --- project save / open
+const dataOf=im=>im._data||(im.toDataURL?im.toDataURL('image/png'):null);
+function saveProject(){
+  const P={app:'frame_animator',version:3,
+    sheets:S.sheets.map(s=>({name:s.name,blank:s.blank||null,data:s.blank?null:dataOf(s.img),cols:s.cols,rows:s.rows,fw:s.fw,fh:s.fh,count:s.count,start:s.start,reverse:s.reverse,hold:s.hold,skip:[...s.skip]})),
+    fxMap:S.fxMap,durMap:S.durMap,
+    bgLib:S.bgLib.map(b=>({name:b.name,data:dataOf(b.img)})),bgMap:S.bgMap,backdrop:S.bgImg?dataOf(S.bgImg):null,
+    layers:S.layers.map(L=>{const{img,...r}=L;return{...r,data:dataOf(img)}}),lid:S.lid,lsel:S.lsel,
+    ui:{speed:$('speed').value,loop:$('loop').checked,pp:$('pp').checked,bg:$('bg').value,bgc:$('bgc').value,ecols:$('ecols').value,bake:$('bake').checked,bakefx:$('bakefx').checked,bakel:$('bakel').checked,zoom:$('zoom').value,fit:$('bgFit').value}};
+  download(new Blob([JSON.stringify(P)],{type:'application/json'}),'animator_project.json');
+}
+async function loadProject(file){
+  let P;try{P=JSON.parse(typeof file==='string'?file:await file.text())}catch(e){$('selinfo').textContent='that file is not a project';return}
+  if(P.app!=='frame_animator'){$('selinfo').textContent='that file is not an animator project';return}
+  setPlay(false);
+  S.sheets=[];
+  for(const s of P.sheets){
+    let img;
+    if(s.blank){img=document.createElement('canvas');img.width=s.cols*s.fw;img.height=s.rows*s.fh}
+    else img=await imgFromData(s.data);
+    S.sheets.push({name:s.name,img,blank:s.blank||undefined,cols:s.cols,rows:s.rows,fw:s.fw,fh:s.fh,count:s.count,start:s.start,reverse:s.reverse,hold:s.hold,skip:new Set(s.skip||[])});
+  }
+  S.sel=S.sheets.length?0:-1;S.fxMap=P.fxMap||{};S.durMap=P.durMap||{};S.bgMap=P.bgMap||{};
+  S.bgLib=[];for(const b of P.bgLib||[])S.bgLib.push({name:b.name,img:await imgFromData(b.data)});
+  S.bgImg=P.backdrop?await imgFromData(P.backdrop):null;
+  S.layers=[];for(const l of P.layers||[]){const{data,...r}=l;S.layers.push({...r,img:await imgFromData(data)})}
+  S.lid=P.lid||S.layers.reduce((m,l)=>Math.max(m,l.id+1),1);S.lsel=P.lsel&&S.layers.some(l=>l.id===P.lsel)?P.lsel:(S.layers.length?S.layers[S.layers.length-1].id:null);
+  const u=P.ui||{};
+  if(u.speed)$('speed').value=u.speed;$('fpsv').textContent=$('speed').value+' fps';
+  if('loop' in u)$('loop').checked=u.loop;if('pp' in u)$('pp').checked=u.pp;if(u.bg)$('bg').value=u.bg;if(u.bgc)$('bgc').value=u.bgc;
+  if(u.ecols)$('ecols').value=u.ecols;if('bake' in u)$('bake').checked=u.bake;if('bakefx' in u)$('bakefx').checked=u.bakefx;if('bakel' in u)$('bakel').checked=u.bakel;
+  if(u.zoom)$('zoom').value=u.zoom;if(u.fit)$('bgFit').value=u.fit;
+  refreshBgLib();renderList();rebuild();renderLayerUI();draw();
+  $('selinfo').textContent='project opened';
+}
+$('saveP').onclick=saveProject;
+$('openP').onclick=()=>$('projFile').click();
+$('projFile').onchange=e=>{const f=e.target.files[0];e.target.value='';if(f)loadProject(f)};
+renderLayerUI();
 requestAnimationFrame(tick);
-window.FA={S,rebuild,renderList,makeZip,playList,renderComposite,applyFx,durOf,FX};
+window.FA={S,rebuild,renderList,makeZip,playList,renderComposite,applyFx,durOf,FX,evalLayer,setProp,curK,selLayer,layerVisible,renderLayerUI,loadProject,saveProject,addBlank};
 </script></body></html>
