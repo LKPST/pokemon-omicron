@@ -50,6 +50,14 @@ input[type=range]{padding:0;width:100%}
 .grp{border:1px solid var(--ln);border-radius:8px;padding:2px 8px;margin:6px 0;background:#141824}
 .grp>.t{color:var(--mu);font-size:11px;text-transform:uppercase;letter-spacing:.06em;margin-top:4px}
 .hide{display:none!important}
+.grip{cursor:grab;color:var(--mu);padding:0 4px;user-select:none;font-size:15px;line-height:1}
+.grip:active{cursor:grabbing}
+#list.drag .card>*:not(.title){display:none}
+#list.drag .card{padding:4px 8px;margin-bottom:3px}
+.card.dropT{box-shadow:0 -3px 0 var(--ac)}.card.dropB{box-shadow:0 3px 0 var(--ac)}
+#strip{position:relative}
+#dropbar{position:absolute;top:4px;bottom:4px;width:3px;background:var(--ac);border-radius:2px;pointer-events:none;z-index:5}
+#manBar{background:#2a2410;border:1px solid var(--ac);border-radius:6px;padding:4px 8px;margin:4px 0;color:#f3dfa0}
 </style></head><body>
 <div id="side">
   <header>
@@ -137,6 +145,17 @@ input[type=range]{padding:0;width:100%}
       <label><input type="checkbox" id="selplay"> play selection only</label>
     </div>
 
+    <div class="row">
+      <span class="kv">Timeline:</span>
+      <button id="fDup" title="Put a copy right after each selected frame">Duplicate selected</button>
+      <label>copies <input type="number" id="fDupN" value="1" min="1" max="99"></label>
+      <button id="fInB" title="Add empty frames before the first selected frame (or at the start)">Insert empty before</button>
+      <button id="fInA" title="Add empty frames after the last selected frame (or at the end)">Insert empty after</button>
+      <label>frames <input type="number" id="fInN" value="1" min="1" max="99"></label>
+      <button id="fUndo" title="Ctrl+Z">Undo</button>
+      <span class="hint">Drag frames in the strip to move them. Layer keys stay on their frame numbers when you move frames; Duplicate / Insert shift them along.</span>
+    </div>
+    <div class="hint hide" id="manBar">Manual timeline: you arranged the frames by hand, so sheet order, count and start no longer change it. <button id="manReset">Rebuild from sheets</button></div>
     <div class="grp">
       <div class="t">Speed per frame (applies to the selected frames)</div>
       <div class="row">
@@ -186,8 +205,8 @@ input[type=range]{padding:0;width:100%}
 const $=id=>document.getElementById(id);
 const cv=$('cv'),cx=cv.getContext('2d');
 const S={sheets:[],sel:-1,pick:new Set(),anchor:-1,cur:0,acc:0,dir:1,playing:false,last:0,bgImg:null,frames:[],ow:256,oh:160,
-  fxMap:{},durMap:{},bgLib:[],bgMap:{},layers:[],lsel:null,lid:1,bgTarget:'all',drag:null};
-const key=f=>f.si+':'+f.i;   // effects and durations belong to a sheet cell
+  fxMap:{},durMap:{},bgLib:[],bgMap:{},layers:[],lsel:null,lid:1,bgTarget:'all',drag:null,manual:null,uid:0,undo:[],sdrag:null};
+const key=f=>f.si+':'+f.i+(f.u?'#'+f.u:'');   // effects and durations belong to a sheet cell (copies and empty frames carry their own id u)
 
 function readData(file){return new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(r.result);r.onerror=no;r.readAsDataURL(file)})}
 function imgFromData(u){return new Promise((ok,no)=>{const im=new Image();im.onload=()=>{im._data=u;ok(im)};im.onerror=no;im.src=u})}
@@ -198,15 +217,15 @@ async function addFiles(files){
     const img=await loadImage(f);
     const cols=4,rows=4;
     S.sheets.push({name:f.name,img,cols,rows,fw:Math.floor(img.width/cols),fh:Math.floor(img.height/rows),count:cols*rows,start:0,reverse:false,hold:0,skip:new Set()});
-    S.sel=S.sheets.length-1;
+    S.sel=S.sheets.length-1;registerSheet();
   }
-  renderList();rebuild();
+  renderList();rebuild(true);
 }
 $('add').onclick=()=>$('file').click();
 $('file').onchange=e=>{addFiles([...e.target.files]);e.target.value=''};
-$('clear').onclick=()=>{S.sheets=[];S.sel=-1;S.fxMap={};S.durMap={};S.bgMap={};renderList();rebuild()};
+$('clear').onclick=()=>{S.sheets=[];S.sel=-1;S.fxMap={};S.durMap={};S.bgMap={};S.manual=null;S.undo=[];renderList();rebuild()};
 addEventListener('dragover',e=>e.preventDefault());
-addEventListener('drop',e=>{e.preventDefault();const fs=[...e.dataTransfer.files];const pj=fs.find(f=>/\.json$/i.test(f.name));if(pj){loadProject(pj);return}addFiles(fs)});
+addEventListener('drop',e=>{e.preventDefault();const fs=[...e.dataTransfer.files];if(!fs.length)return;const pj=fs.find(f=>/\.json$/i.test(f.name));if(pj){loadProject(pj);return}addFiles(fs)});
 
 function fromCR(s){s.fw=Math.max(1,Math.floor(s.img.width/s.cols));s.fh=Math.max(1,Math.floor(s.img.height/s.rows))}
 function fromSize(s){s.cols=Math.max(1,Math.floor(s.img.width/s.fw));s.rows=Math.max(1,Math.floor(s.img.height/s.fh))}
@@ -218,7 +237,7 @@ function renderList(){
   S.sheets.forEach((s,i)=>{
     const d=document.createElement('div');d.className='card'+(i===S.sel?' sel':'');
     d.innerHTML=`
-      <div class="title"><b>${i+1}. ${s.name.replace(/</g,'&lt;')}</b>
+      <div class="title"><span class="grip" draggable="true" title="drag to reorder">⠿</span><b style="flex:1">${i+1}. ${s.name.replace(/</g,'&lt;')}</b>
         <span><button class="mini" data-a="up" title="move up">↑</button> <button class="mini" data-a="dn" title="move down">↓</button> <button class="mini" data-a="rm" title="remove">✕</button></span></div>
       <div class="hint">Image ${s.img.width}×${s.img.height}px${s.skip.size?` · <span style="color:#ff8a8a">${s.skip.size} removed</span> <button class="mini" data-a="rs">restore</button>`:''}</div>
       <div class="row"><label>Frame width <input type="number" min="1" data-f="fw" value="${s.fw}"></label><label>height <input type="number" min="1" data-f="fh" value="${s.fh}"></label></div>
@@ -228,13 +247,16 @@ function renderList(){
       <canvas class="thumb"></canvas>`;
     L.appendChild(d);
     drawThumb(d.querySelector('canvas'),s);
-    d.onclick=e=>{if(e.target.closest('input,button'))return;S.sel=i;renderList()};
+    d.onclick=e=>{if(e.target.closest('input,button,.grip'))return;S.sel=i;renderList()};
+    const grip=d.querySelector('.grip');
+    grip.ondragstart=e=>{S.sdrag=i;e.dataTransfer.setData('text/plain','sheet');e.dataTransfer.effectAllowed='move';e.dataTransfer.setDragImage(d,20,12);setTimeout(()=>{if(S.sdrag!=null)L.classList.add('drag')},0)};
+    grip.ondragend=endSheetDrag;
     d.querySelectorAll('button[data-a]').forEach(b=>b.onclick=e=>{e.stopPropagation();const a=b.dataset.a;
       if(a==='rs'){s.skip.clear();renderList();rebuild();return}
       if(a==='rm'){S.sheets.splice(i,1);S.sel=Math.min(S.sel,S.sheets.length-1)}
       else{const j=a==='up'?i-1:i+1;if(j<0||j>=S.sheets.length)return;[S.sheets[i],S.sheets[j]]=[S.sheets[j],S.sheets[i]];S.sel=j}
       // effects/durations are keyed by sheet number, so re-key them after a reorder or removal
-      rekey(i,a);renderList();rebuild()});
+      rekey(i,a);renderList();rebuild(true)});
     d.querySelectorAll('input[data-f]').forEach(inp=>inp.onchange=()=>{
       const f=inp.dataset.f;
       if(f==='reverse')s.reverse=inp.checked;
@@ -248,14 +270,30 @@ function renderList(){
       renderList();rebuild()});
   });
 }
+// ---- drag sheets: the cards collapse to one line while dragging so long lists fit
+function sheetDropIndex(y){const cs=[...$('list').querySelectorAll('.card')];for(let q=0;q<cs.length;q++){const r=cs[q].getBoundingClientRect();if(y<r.top+r.height/2)return q}return cs.length}
+function markSheetDrop(t){const cs=[...$('list').querySelectorAll('.card')];cs.forEach(c=>c.classList.remove('dropT','dropB'));if(!cs.length)return;if(t<cs.length)cs[t].classList.add('dropT');else cs[cs.length-1].classList.add('dropB')}
+function endSheetDrag(){S.sdrag=null;const L=$('list');L.classList.remove('drag');L.querySelectorAll('.card').forEach(c=>c.classList.remove('dropT','dropB'))}
+$('list').ondragover=e=>{if(S.sdrag==null)return;e.preventDefault();e.dataTransfer.dropEffect='move';markSheetDrop(sheetDropIndex(e.clientY));
+  const L=$('list'),r=L.getBoundingClientRect();if(e.clientY<r.top+36)L.scrollTop-=14;else if(e.clientY>r.bottom-36)L.scrollTop+=14};
+$('list').ondrop=e=>{if(S.sdrag==null)return;e.preventDefault();const t=sheetDropIndex(e.clientY),from=S.sdrag;endSheetDrag();moveSheet(from,t>from?t-1:t)};
+addEventListener('dragend',()=>{if(S.sdrag!=null)endSheetDrag()});
+function moveSheet(from,to){
+  if(from===to||from<0||to<0||from>=S.sheets.length||to>=S.sheets.length)return;
+  const[x]=S.sheets.splice(from,1);S.sheets.splice(to,0,x);S.sel=to;
+  remapSheets(n=>n===from?to:(from<to?(n>from&&n<=to?n-1:n):(n>=to&&n<from?n+1:n)));
+  renderList();rebuild(true);
+  if(S.manual!=null)$('selinfo').textContent='sheet moved (the timeline is manual, so its frame order did not change)';
+}
 // after moving/removing sheet i, shift the keys of fxMap/durMap
+function remapSheets(fn){   // fn: old sheet index -> new index, or -1 when the sheet is gone
+  const rm=m=>{const out={};for(const k in m){const q=k.indexOf(':'),n=+k.slice(0,q);if(n<0){out[k]=m[k];continue}const t=fn(n);if(t<0)continue;out[t+k.slice(q)]=m[k]}return out};
+  S.fxMap=rm(S.fxMap);S.durMap=rm(S.durMap);S.bgMap=rm(S.bgMap);
+  if(S.manual!=null)S.manual=S.manual.filter(f=>f.si<0||fn(f.si)>=0).map(f=>f.si<0?f:{...f,si:fn(f.si)});
+}
 function rekey(i,a){
-  const remap=(m)=>{const out={};for(const k in m){const[si,c]=k.split(':');let n=+si;
-    if(a==='rm'){if(n===i)continue;if(n>i)n--}
-    else if(a==='up'){if(n===i)n=i-1;else if(n===i-1)n=i}
-    else if(a==='dn'){if(n===i)n=i+1;else if(n===i+1)n=i}
-    out[n+':'+c]=m[k]}return out};
-  S.fxMap=remap(S.fxMap);S.durMap=remap(S.durMap);
+  if(a==='rm')remapSheets(n=>n===i?-1:(n>i?n-1:n));
+  else{const j=a==='up'?i-1:i+1;remapSheets(n=>n===i?j:(n===j?i:n))}
 }
 function drawThumb(c,s){
   const sc=Math.min(1,300/s.img.width);c.width=Math.round(s.img.width*sc);c.height=Math.round(s.img.height*sc);
@@ -272,21 +310,27 @@ function drawThumb(c,s){
 }
 
 // ---------------- merged frame list
-function rebuild(){
-  const fr=[];let ow=1,oh=1;
-  S.sheets.forEach((s,si)=>{
-    ow=Math.max(ow,s.fw);oh=Math.max(oh,s.fh);
-    let ids=[];for(let k=0;k<s.count;k++){const i=s.start+k;if(i<s.cols*s.rows&&!s.skip.has(i))ids.push(i)}
-    if(s.reverse)ids.reverse();
-    for(let h=0;h<s.hold&&ids.length;h++)ids.push(ids[ids.length-1]);
-    ids.forEach(i=>fr.push({si,i}));
-  });
-  S.frames=fr;S.ow=ow;S.oh=oh;S.pick.clear();S.anchor=-1;
+function sheetFrames(si){
+  const s=S.sheets[si];let ids=[];
+  for(let k=0;k<s.count;k++){const i=s.start+k;if(i<s.cols*s.rows&&!s.skip.has(i))ids.push(i)}
+  if(s.reverse)ids.reverse();
+  for(let h=0;h<s.hold&&ids.length;h++)ids.push(ids[ids.length-1]);
+  return ids.map(i=>({si,i}));
+}
+function registerSheet(){if(S.manual!=null)S.manual.push(...sheetFrames(S.sheets.length-1))}   // a new sheet joins the end of a manual timeline
+function rebuild(keep){
+  if(!S.sheets.length)S.manual=null;
+  let fr=[],ow=1,oh=1;
+  S.sheets.forEach((s,si)=>{ow=Math.max(ow,s.fw);oh=Math.max(oh,s.fh);if(S.manual==null)fr.push(...sheetFrames(si))});
+  if(S.manual!=null){fr=S.manual.filter(f=>f.si<0||(S.sheets[f.si]&&f.i<S.sheets[f.si].cols*S.sheets[f.si].rows));S.manual=fr.map(f=>({...f}))}
+  S.frames=fr;S.ow=ow;S.oh=oh;
+  if(keep){for(const q of [...S.pick])if(q>=fr.length)S.pick.delete(q);S.cur=Math.min(S.cur,Math.max(0,fr.length-1))}
+  else{S.pick.clear();S.anchor=-1;S.cur=0;S.acc=0;S.dir=1}
   cv.width=ow;cv.height=oh;
-  S.cur=0;S.acc=0;S.dir=1;
   applyZoom();renderStrip();draw();
 }
 function drawFrame(g,f,dx,dy){
+  if(f.si<0)return;   // empty frame
   const s=S.sheets[f.si];const col=f.i%s.cols,row=Math.floor(f.i/s.cols);
   g.drawImage(s.img,col*s.fw,row*s.fh,s.fw,s.fh,dx+Math.floor((S.ow-s.fw)/2),dy+Math.floor((S.oh-s.fh)/2),s.fw,s.fh);
 }
@@ -413,12 +457,12 @@ function baseMs(){return 1000/Math.max(1,+$('speed').value)}
 function durOf(k){const f=S.frames[k];const v=f&&S.durMap[key(f)];return Math.max(10,v||baseMs())}
 let stripEls=[];
 function renderStrip(){
-  const st=$('strip');st.innerHTML='';stripEls=[];
+  const st=$('strip');st.innerHTML='';stripEls=[];$('manBar').classList.toggle('hide',S.manual==null);
   S.frames.forEach((f,k)=>{
     const d=document.createElement('div');d.className='fr';
     const c=document.createElement('canvas');c.width=S.ow;c.height=S.oh;
     const g=c.getContext('2d');g.imageSmoothingEnabled=false;g.drawImage(renderComposite(k,false,false,true),0,0);
-    const i=document.createElement('i');i.textContent=(k+1)+(S.bgMap[key(f)]?' · bg':'');
+    const i=document.createElement('i');i.textContent=(k+1)+(S.bgMap[key(f)]?' · bg':'')+(f.si<0?' · empty':'');
     d.append(c,i);
     const SL=selLayer();
     if(SL){
@@ -430,6 +474,11 @@ function renderStrip(){
     const dm=S.durMap[key(f)];
     if(dm){const m=document.createElement('em');m.textContent=dm+'ms';d.appendChild(m)}
     st.appendChild(d);stripEls.push(d);
+    d.draggable=true;
+    d.ondragstart=e=>{
+      if(!S.pick.has(k)){S.pick.clear();S.pick.add(k);S.anchor=k;stripEls.forEach((el,q)=>el.classList.toggle('on',S.pick.has(q)))}
+      S.fdrag=[...S.pick].sort((a,b)=>a-b);e.dataTransfer.setData('text/plain','frames');e.dataTransfer.effectAllowed='move'};
+    d.ondragend=()=>{S.fdrag=null;hideDrop()};
     d.onclick=e=>{
       if(e.shiftKey&&S.anchor>=0){const lo=Math.min(S.anchor,k),hi=Math.max(S.anchor,k);if(!(e.ctrlKey||e.metaKey))S.pick.clear();for(let q=lo;q<=hi;q++)S.pick.add(q)}
       else if(e.ctrlKey||e.metaKey){S.pick.has(k)?S.pick.delete(k):S.pick.add(k);S.anchor=k}
@@ -439,6 +488,20 @@ function renderStrip(){
     };
   });
 }
+function stripDropIndex(x){for(let q=0;q<stripEls.length;q++){const r=stripEls[q].getBoundingClientRect();if(x<r.left+r.width/2)return q}return stripEls.length}
+function hideDrop(){const b=$('dropbar');if(b)b.remove()}
+function showDrop(t){
+  const st=$('strip');let b=$('dropbar');if(!b){b=document.createElement('div');b.id='dropbar';st.appendChild(b)}
+  const sr=st.getBoundingClientRect();let x;
+  if(!stripEls.length)return;
+  if(t<stripEls.length)x=stripEls[t].getBoundingClientRect().left-sr.left+st.scrollLeft-4;
+  else x=stripEls[stripEls.length-1].getBoundingClientRect().right-sr.left+st.scrollLeft+1;
+  b.style.left=x+'px';
+}
+$('strip').ondragover=e=>{if(!S.fdrag)return;e.preventDefault();e.dataTransfer.dropEffect='move';showDrop(stripDropIndex(e.clientX));
+  const st=$('strip'),r=st.getBoundingClientRect();if(e.clientX<r.left+50)st.scrollLeft-=18;else if(e.clientX>r.right-50)st.scrollLeft+=18};
+$('strip').ondrop=e=>{if(!S.fdrag)return;e.preventDefault();const t=stripDropIndex(e.clientX),ids=S.fdrag;S.fdrag=null;hideDrop();moveFrames(ids,t)};
+$('strip').ondragleave=e=>{if(!$('strip').contains(e.relatedTarget))hideDrop()};
 function draw(){
   cx.clearRect(0,0,cv.width,cv.height);cx.imageSmoothingEnabled=false;
   const total=S.frames.length;
@@ -504,6 +567,8 @@ $('speed').oninput=()=>{$('fpsv').textContent=$('speed').value+' fps';draw()};
 // ---------------- selection / removal
 function removeFrames(ids){
   if(!ids.length)return;
+  pushUndo();
+  if(S.manual!=null){const set=new Set(ids);setTimeline(S.frames.filter((_,k)=>!set.has(k)),{pick:[]});return}
   for(const k of ids){const f=S.frames[k];if(f)S.sheets[f.si].skip.add(f.i)}
   renderList();rebuild();
 }
@@ -516,12 +581,78 @@ $('rmempty').onclick=()=>{
   if(!bad.length){$('selinfo').textContent='no empty frames found';return}
   removeFrames(bad);
 };
-$('rsall').onclick=()=>{S.sheets.forEach(s=>s.skip.clear());renderList();rebuild()};
+$('rsall').onclick=()=>{pushUndo();S.sheets.forEach(s=>s.skip.clear());renderList();rebuild()};
+
+// ---------------- timeline editing: duplicate, insert empty, drag to move, undo
+function snapState(){return JSON.stringify({m:S.manual,fx:S.fxMap,du:S.durMap,bg:S.bgMap,uid:S.uid,sk:S.sheets.map(s=>[...s.skip]),ly:S.layers.map(L=>({id:L.id,keys:L.keys,in:L.in,out:L.out}))})}
+function pushUndo(){S.undo.push(snapState());if(S.undo.length>60)S.undo.shift()}
+function undo(){
+  const t=S.undo.pop();if(!t){$('selinfo').textContent='nothing to undo';return}
+  const P=JSON.parse(t);setPlay(false);
+  S.manual=P.m;S.fxMap=P.fx;S.durMap=P.du;S.bgMap=P.bg;S.uid=P.uid;
+  if(P.sk.length===S.sheets.length)S.sheets.forEach((s,i)=>s.skip=new Set(P.sk[i]));
+  for(const q of P.ly){const L=S.layers.find(l=>l.id===q.id);if(L){L.keys=q.keys;L.in=q.in;L.out=q.out}}
+  renderList();rebuild();renderLayerUI();$('selinfo').textContent='undone';
+}
+$('fUndo').onclick=undo;
+function setTimeline(fr,o={}){
+  S.manual=fr.map(f=>({...f}));
+  S.pick.clear();(o.pick||[]).forEach(q=>S.pick.add(q));S.anchor=o.pick&&o.pick.length?o.pick[0]:-1;
+  rebuild(true);
+  if(o.cur!=null){const q=playList().indexOf(o.cur);S.cur=q>=0?q:0;S.acc=0;draw()}
+}
+function shiftLayers(at,n){   // frames were inserted at 0-based index `at`: layer keys and ranges after that point move down
+  for(const L of S.layers){
+    for(const q of L.keys)if(q.k>=at)q.k+=n;
+    if(L.in&&L.in-1>=at)L.in+=n;
+    if(L.out&&L.out-1>=at)L.out+=n;
+  }
+}
+function copyData(a,b){
+  if(S.fxMap[a])S.fxMap[b]=JSON.parse(JSON.stringify(S.fxMap[a]));
+  if(S.durMap[a]!=null)S.durMap[b]=S.durMap[a];
+  if(S.bgMap[a])S.bgMap[b]={...S.bgMap[a]};
+}
+function moveFrames(ids,t){
+  const set=new Set(ids),moved=ids.map(k=>S.frames[k]);
+  const rest=S.frames.filter((_,k)=>!set.has(k));
+  const pos=S.frames.slice(0,t).filter((_,k)=>!set.has(k)).length;
+  if(ids.every((k,q)=>k===pos+q))return;
+  pushUndo();
+  setTimeline([...rest.slice(0,pos),...moved,...rest.slice(pos)],{pick:moved.map((_,q)=>pos+q),cur:pos});
+}
+$('fDup').onclick=()=>{
+  if(!needSel())return;
+  const n=Math.max(1,Math.min(99,Math.floor(+$('fDupN').value||1))),ids=targets();
+  pushUndo();
+  const fr=S.frames.map(f=>({...f})),picks=[];
+  ids.forEach((k,q)=>picks.push(...Array.from({length:n},(_,c)=>k+q*n+1+c)));   // final positions of the copies
+  for(const k of [...ids].sort((a,b)=>b-a)){
+    const src=fr[k],copies=[];
+    for(let c=0;c<n;c++){const nf={si:src.si,i:src.i,u:++S.uid};copyData(key(src),key(nf));copies.push(nf)}
+    fr.splice(k+1,0,...copies);shiftLayers(k+1,n);
+  }
+  setTimeline(fr,{pick:picks,cur:picks[0]});renderLayerUI();
+};
+function insertEmpty(where){
+  if(!S.sheets.length){$('selinfo').textContent='add a sheet or a blank timeline first';return}
+  const n=Math.max(1,Math.min(99,Math.floor(+$('fInN').value||1))),sel=targets();
+  const at=where==='before'?(sel.length?sel[0]:0):(sel.length?sel[sel.length-1]+1:S.frames.length);
+  pushUndo();
+  const fr=S.frames.map(f=>({...f}));
+  fr.splice(at,0,...Array.from({length:n},()=>({si:-1,i:0,u:++S.uid})));
+  shiftLayers(at,n);
+  setTimeline(fr,{pick:Array.from({length:n},(_,q)=>at+q),cur:at});renderLayerUI();
+}
+$('fInB').onclick=()=>insertEmpty('before');
+$('fInA').onclick=()=>insertEmpty('after');
+$('manReset').onclick=()=>{pushUndo();S.manual=null;rebuild()};
 addEventListener('keydown',e=>{if(e.target.tagName==='INPUT'&&e.target.type!=='range')return;if(e.target.tagName==='SELECT')return;
   if(e.code==='Space'){e.preventDefault();$('play').click()}
   if(e.code==='ArrowLeft')$('prev').click();if(e.code==='ArrowRight')$('next').click();
   if(e.code==='Delete'||e.code==='Backspace'){e.preventDefault();$('rmsel').click()}
-  if((e.ctrlKey||e.metaKey)&&e.code==='KeyA'){e.preventDefault();$('sall').click()}});
+  if((e.ctrlKey||e.metaKey)&&e.code==='KeyA'){e.preventDefault();$('sall').click()}
+  if((e.ctrlKey||e.metaKey)&&e.code==='KeyZ'){e.preventDefault();undo()}});
 
 // ---------------- speed per frame
 function targets(){return S.pick.size?[...S.pick].sort((a,b)=>a-b):[]}
@@ -604,7 +735,7 @@ $('exportj').onclick=()=>{
     layers:S.layers.map(L=>({name:L.name,place:L.place,visible:L.vis,fromFrame:L.in,toFrame:L.out,base:L.base,flip:L.flip,blend:L.blend,tint:L.tintAmt?L.tint:null,hologram:L.holo,
       keys:L.keys.map(q=>({frame:q.k+1,x:+q.x.toFixed(2),y:+q.y.toFixed(2),scalePercent:+(q.s*100).toFixed(2),rotation:+q.rot.toFixed(2),opacity:+q.op.toFixed(2),easing:q.ease}))})),
     frames:ids.map((k,q)=>{const f=S.frames[k];const e=S.fxMap[key(f)]||[];
-    return{index:q,sheet:S.sheets[f.si].name,cell:f.i,durationMs:Math.round(durOf(k)),effects:e.map(x=>({type:x.type,progress:+(x.rev?1-x.p:x.p).toFixed(3),colour:x.col,reveals:x.reveal,size:x.n,mode:x.dir,easing:x.ease}))}})};
+    return{index:q,sheet:f.si<0?'(empty)':S.sheets[f.si].name,cell:f.i,durationMs:Math.round(durOf(k)),effects:e.map(x=>({type:x.type,progress:+(x.rev?1-x.p:x.p).toFixed(3),colour:x.col,reveals:x.reveal,size:x.n,mode:x.dir,easing:x.ease}))}})};
   download(new Blob([JSON.stringify(out,null,2)],{type:'application/json'}),'timing_and_effects.json');
 };
 
@@ -628,7 +759,7 @@ function addBlank(w,h,n){
   const cols=Math.min(n,16),rows=Math.ceil(n/cols),c=document.createElement('canvas');
   c.width=cols*w;c.height=rows*h;
   S.sheets.push({name:`blank ${w}x${h}`,img:c,blank:{w,h,n},cols,rows,fw:w,fh:h,count:n,start:0,reverse:false,hold:0,skip:new Set()});
-  S.sel=S.sheets.length-1;renderList();rebuild();
+  S.sel=S.sheets.length-1;registerSheet();renderList();rebuild(true);
 }
 $('blAdd').onclick=()=>addBlank(+$('blW').value||256,+$('blH').value||160,+$('blN').value||24);
 // --- backgrounds
@@ -846,7 +977,7 @@ cv.addEventListener('pointerup',endDrag);cv.addEventListener('pointercancel',end
 // --- project save / open
 const dataOf=im=>im._data||(im.toDataURL?im.toDataURL('image/png'):null);
 function saveProject(){
-  const P={app:'frame_animator',version:3,
+  const P={app:'frame_animator',version:4,manual:S.manual,uid:S.uid,
     sheets:S.sheets.map(s=>({name:s.name,blank:s.blank||null,data:s.blank?null:dataOf(s.img),cols:s.cols,rows:s.rows,fw:s.fw,fh:s.fh,count:s.count,start:s.start,reverse:s.reverse,hold:s.hold,skip:[...s.skip]})),
     fxMap:S.fxMap,durMap:S.durMap,
     bgLib:S.bgLib.map(b=>({name:b.name,data:dataOf(b.img)})),bgMap:S.bgMap,backdrop:S.bgImg?dataOf(S.bgImg):null,
@@ -865,6 +996,7 @@ async function loadProject(file){
     else img=await imgFromData(s.data);
     S.sheets.push({name:s.name,img,blank:s.blank||undefined,cols:s.cols,rows:s.rows,fw:s.fw,fh:s.fh,count:s.count,start:s.start,reverse:s.reverse,hold:s.hold,skip:new Set(s.skip||[])});
   }
+  S.manual=P.manual||null;S.uid=P.uid||0;S.undo=[];
   S.sel=S.sheets.length?0:-1;S.fxMap=P.fxMap||{};S.durMap=P.durMap||{};S.bgMap=P.bgMap||{};
   S.bgLib=[];for(const b of P.bgLib||[])S.bgLib.push({name:b.name,img:await imgFromData(b.data)});
   S.bgImg=P.backdrop?await imgFromData(P.backdrop):null;
