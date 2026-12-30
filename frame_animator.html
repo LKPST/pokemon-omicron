@@ -96,8 +96,9 @@ input[type=range]{padding:0;width:100%}
         <div class="row"><input type="text" id="lyName"></div>
         <div class="row"><label>Place <select id="lyPlace"><option value="above">In front of the frames</option><option value="below">Behind the frames</option></select></label></div>
         <div class="row"><label>X <input type="number" id="lyX" step="1"></label><label>Y <input type="number" id="lyY" step="1"></label><label>Scale % <input type="number" id="lyS" step="0.5" min="0.1"></label></div>
+        <div class="row"><span class="kv">Center</span><button id="lyCX" title="Center horizontally on this frame">Left-right</button><button id="lyCY" title="Center vertically on this frame">Up-down</button><button id="lyCB" title="Center both ways">Both</button><span class="hint">Shift + drag keeps the object on one line.</span></div>
         <div class="row"><label>Rotation ° <input type="number" id="lyRot" step="1"></label><label>Opacity % <input type="number" id="lyOp" min="0" max="100" step="5"></label></div>
-        <div class="row"><label><input type="checkbox" id="lyFlip"> flip</label><label><input type="checkbox" id="lySmooth"> smooth scaling</label><label>Blend <select id="lyBlend"><option value="source-over">Normal</option><option value="screen">Screen</option><option value="lighter">Add</option><option value="multiply">Multiply</option></select></label></div>
+        <div class="row"><label><input type="checkbox" id="lyFlip"> flip</label><label><input type="checkbox" id="lySmooth"> smooth scaling</label><label title="Moves the object in whole pixels, so slides do not shimmer"><input type="checkbox" id="lySnap"> snap to whole pixels</label><label>Blend <select id="lyBlend"><option value="source-over">Normal</option><option value="screen">Screen</option><option value="lighter">Add</option><option value="multiply">Multiply</option></select></label></div>
         <div class="row"><label>Tint <input type="color" id="lyTint" value="#4df3ff" style="padding:0;width:34px;height:26px"></label><label><input type="number" id="lyTintAmt" min="0" max="100" step="5" value="0"> %</label><label><input type="checkbox" id="lyHolo"> hologram look</label></div>
         <div class="row"><label>Visible from frame <input type="number" id="lyIn" min="0" value="0"></label><label>to <input type="number" id="lyOut" min="0" value="0"></label></div>
         <div class="row"><button id="lyRngSel">Use selected frames</button><button id="lyRngAll">Whole timeline</button><span class="hint">0 = no limit</span></div>
@@ -818,7 +819,9 @@ function setProp(L,k,patch){
 }
 function layerCanvas(L,k,v){
   const[c,g]=mk(S.ow,S.oh);
-  g.save();g.translate(v.x,v.y);g.rotate(v.rot*Math.PI/180);g.scale(L.flip?-v.s:v.s,v.s);
+  let vx=v.x,vy=v.y;
+  if(L.snap!==false&&!v.rot){const hw=L.img.width*v.s/2,hh=L.img.height*v.s/2;vx=Math.round(vx-hw)+hw;vy=Math.round(vy-hh)+hh}   // whole-pixel positions: no shimmer while sliding
+  g.save();g.translate(vx,vy);g.rotate(v.rot*Math.PI/180);g.scale(L.flip?-v.s:v.s,v.s);
   g.imageSmoothingEnabled=!!L.smooth;g.imageSmoothingQuality='high';
   g.drawImage(L.img,-L.img.width/2,-L.img.height/2);g.restore();
   let amt=L.tintAmt||0,col=L.tint;
@@ -877,7 +880,7 @@ function renderLayerUI(){
   const L=selLayer();
   $('lyProps').classList.toggle('hide',!L);$('lyNone').classList.toggle('hide',S.layers.length>0);
   if(L){
-    $('lyName').value=L.name;$('lyPlace').value=L.place;$('lyFlip').checked=!!L.flip;$('lySmooth').checked=!!L.smooth;
+    $('lyName').value=L.name;$('lyPlace').value=L.place;$('lyFlip').checked=!!L.flip;$('lySmooth').checked=!!L.smooth;$('lySnap').checked=L.snap!==false;
     $('lyBlend').value=L.blend||'source-over';$('lyTint').value=L.tint||'#4df3ff';$('lyTintAmt').value=L.tintAmt||0;$('lyHolo').checked=!!L.holo;
     $('lyIn').value=L.in||0;$('lyOut').value=L.out||0;
   }
@@ -900,12 +903,14 @@ numField('lyRot',(L,k,v)=>setProp(L,k,{rot:v}));
 numField('lyOp',(L,k,v)=>setProp(L,k,{op:Math.max(0,Math.min(100,v))}));
 const stat=(id,fn)=>$(id).onchange=()=>{const L=selLayer();if(!L)return;fn(L);renderLayerUI();renderStrip();draw()};
 stat('lyName',L=>L.name=$('lyName').value);stat('lyPlace',L=>L.place=$('lyPlace').value);
-stat('lyFlip',L=>L.flip=$('lyFlip').checked);stat('lySmooth',L=>L.smooth=$('lySmooth').checked);
+stat('lyFlip',L=>L.flip=$('lyFlip').checked);stat('lySmooth',L=>L.smooth=$('lySmooth').checked);stat('lySnap',L=>L.snap=$('lySnap').checked);
 stat('lyBlend',L=>L.blend=$('lyBlend').value);stat('lyTint',L=>{L.tint=$('lyTint').value});stat('lyTintAmt',L=>L.tintAmt=Math.max(0,Math.min(100,+$('lyTintAmt').value||0)));
 stat('lyHolo',L=>L.holo=$('lyHolo').checked);
 stat('lyIn',L=>L.in=Math.max(0,Math.floor(+$('lyIn').value||0)));stat('lyOut',L=>L.out=Math.max(0,Math.floor(+$('lyOut').value||0)));
 $('lyRngSel').onclick=()=>{const L=selLayer();if(!L||!needSel())return;const t=targets();L.in=t[0]+1;L.out=t[t.length-1]+1;renderLayerUI();renderStrip();draw()};
 $('lyRngAll').onclick=()=>{const L=selLayer();if(!L)return;L.in=0;L.out=0;renderLayerUI();renderStrip();draw()};
+const centre=patchFn=>()=>{const L=selLayer(),k=curK();if(!L||k==null)return;setProp(L,k,patchFn());renderLayerUI();renderStrip();draw();syncProps(true)};
+$('lyCX').onclick=centre(()=>({x:S.ow/2}));$('lyCY').onclick=centre(()=>({y:S.oh/2}));$('lyCB').onclick=centre(()=>({x:S.ow/2,y:S.oh/2}));
 // --- keyframes
 function gotoFrame(k){const q=playList().indexOf(k);if(q<0)return;setPlay(false);S.cur=q;S.acc=0;draw()}
 function addKeyHere(){const L=selLayer(),k=curK();if(!L||k==null)return;insertKey(L,k,evalLayer(L,k),$('kEase').value);renderLayerUI();renderStrip();draw()}
@@ -966,7 +971,13 @@ cv.addEventListener('pointerdown',e=>{
 });
 cv.addEventListener('pointermove',e=>{
   const d=S.drag;if(!d)return;const p=toCv(e),v0=d.v0;
-  if(d.mode==='move')setProp(d.L,d.k,{x:v0.x+p.x-d.p0.x,y:v0.y+p.y-d.p0.y});
+  if(d.mode==='move'){
+    let dx=p.x-d.p0.x,dy=p.y-d.p0.y;
+    if(e.shiftKey){if(!d.axis&&Math.max(Math.abs(dx),Math.abs(dy))>2)d.axis=Math.abs(dx)>=Math.abs(dy)?'x':'y';
+      if(d.axis==='x')dy=0;else if(d.axis==='y')dx=0;else{dx=0;dy=0}}   // Shift: keep the other coordinate where it was
+    else d.axis=null;
+    setProp(d.L,d.k,{x:v0.x+dx,y:v0.y+dy});
+  }
   else if(d.mode==='scale'){const r=Math.hypot(p.x-v0.x,p.y-v0.y)/Math.max(1e-6,Math.hypot(d.p0.x-v0.x,d.p0.y-v0.y));setProp(d.L,d.k,{s:Math.max(.001,v0.s*r)})}
   else{const a1=Math.atan2(p.y-v0.y,p.x-v0.x),a0=Math.atan2(d.p0.y-v0.y,d.p0.x-v0.x);setProp(d.L,d.k,{rot:v0.rot+(a1-a0)*180/Math.PI})}
   draw();
