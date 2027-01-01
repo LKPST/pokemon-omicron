@@ -104,6 +104,10 @@ input[type=range]{padding:0;width:100%}
         <div class="row"><label title="Fades, wipes and other frame effects skip this object. Works for objects in front of the frames."><input type="checkbox" id="lyNoFx"> ignore frame effects</label></div>
         <div class="row"><label>Visible from frame <input type="number" id="lyIn" min="0" value="0"></label><label>to <input type="number" id="lyOut" min="0" value="0"></label></div>
         <div class="row"><button id="lyRngSel">Use selected frames</button><button id="lyRngAll">Whole timeline</button><span class="hint">0 = no limit</span></div>
+        <div class="grp"><div class="t">Crop shape (only the inside shows)</div>
+          <div class="row"><button id="cpDraw" class="fx">✎ Draw shape</button><button id="cpEdit">Edit points</button><button id="cpClear">Remove crop</button></div>
+          <div class="row"><label><input type="checkbox" id="cpInv"> invert (cut a hole)</label><label title="Hard pixel edges instead of soft ones"><input type="checkbox" id="cpHard" checked> crisp edge</label><label>Preset <select id="cpPre"><option value="">choose…</option><option value="ell">Ellipse</option><option value="dia">Diamond</option><option value="sl">Left part, slanted cut</option><option value="sr">Right part, slanted cut</option><option value="p0">Slanted strip 1 of 4</option><option value="p1">Slanted strip 2 of 4</option><option value="p2">Slanted strip 3 of 4</option><option value="p3">Slanted strip 4 of 4</option></select></label></div>
+          <div class="hint" id="cpHint">The shape belongs to the object: it moves, scales and rotates with it. Backgrounds work too: import them as objects and set Place to "Behind the frames".</div></div>
         <div class="grp"><div class="t">Motions (run on top of the keys)</div>
           <div id="moList"></div>
           <div class="row"><select id="moType"></select><button id="moAdd" class="fx">+ Add motion</button></div>
@@ -519,7 +523,7 @@ function draw(){
   const pl=playList(),n=pl.length;S.cur=Math.min(Math.max(0,S.cur),n-1);
   const k=pl[S.cur];
   cx.drawImage(renderComposite(k,true,true,true),0,0);
-  drawHandles(k);
+  drawHandles(k);drawCrop(k);
   $('scrub').max=Math.max(0,n-1);$('scrub').value=S.cur;
   const tot=S.frames.reduce((a,_,q)=>a+durOf(q),0);
   $('info').textContent=`frame ${k+1} / ${total}  ·  ${Math.round(durOf(k))} ms  ·  total ${(tot/1000).toFixed(2)} s  ·  ${S.ow}×${S.oh}px`;
@@ -594,14 +598,14 @@ $('rmempty').onclick=()=>{
 $('rsall').onclick=()=>{pushUndo();S.sheets.forEach(s=>s.skip.clear());renderList();rebuild()};
 
 // ---------------- timeline editing: duplicate, insert empty, drag to move, undo
-function snapState(){return JSON.stringify({m:S.manual,fx:S.fxMap,du:S.durMap,bg:S.bgMap,uid:S.uid,sk:S.sheets.map(s=>[...s.skip]),ly:S.layers.map(L=>({id:L.id,keys:L.keys,in:L.in,out:L.out,fx:L.fx||[]}))})}
+function snapState(){return JSON.stringify({m:S.manual,fx:S.fxMap,du:S.durMap,bg:S.bgMap,uid:S.uid,sk:S.sheets.map(s=>[...s.skip]),ly:S.layers.map(L=>({id:L.id,keys:L.keys,in:L.in,out:L.out,fx:L.fx||[],mask:L.mask||null}))})}
 function pushUndo(){S.undo.push(snapState());if(S.undo.length>60)S.undo.shift()}
 function undo(){
   const t=S.undo.pop();if(!t){$('selinfo').textContent='nothing to undo';return}
   const P=JSON.parse(t);setPlay(false);
   S.manual=P.m;S.fxMap=P.fx;S.durMap=P.du;S.bgMap=P.bg;S.uid=P.uid;
   if(P.sk.length===S.sheets.length)S.sheets.forEach((s,i)=>s.skip=new Set(P.sk[i]));
-  for(const q of P.ly){const L=S.layers.find(l=>l.id===q.id);if(L){L.keys=q.keys;L.in=q.in;L.out=q.out;L.fx=q.fx||[]}}
+  for(const q of P.ly){const L=S.layers.find(l=>l.id===q.id);if(L){L.keys=q.keys;L.in=q.in;L.out=q.out;L.fx=q.fx||[];L.mask=q.mask||null}}
   renderList();rebuild();renderLayerUI();$('selinfo').textContent='undone';
 }
 $('fUndo').onclick=undo;
@@ -654,6 +658,9 @@ function insertEmpty(where){
   shiftLayers(at,n);
   setTimeline(fr,{pick:Array.from({length:n},(_,q)=>at+q),cur:at});renderLayerUI();
 }
+// Ctrl+Z also works while a checkbox, button, colour box or dropdown has focus (text boxes keep their own undo)
+addEventListener('keydown',e=>{if(!((e.ctrlKey||e.metaKey)&&e.code==='KeyZ'))return;const t=e.target;
+  if(t.tagName==='SELECT'||(t.tagName==='INPUT'&&/^(checkbox|radio|button|color|file)$/.test(t.type))){e.preventDefault();undo()}});
 $('fInB').onclick=()=>insertEmpty('before');
 $('fInA').onclick=()=>insertEmpty('after');
 $('manReset').onclick=()=>{pushUndo();S.manual=null;rebuild()};
@@ -742,7 +749,7 @@ $('exportz').onclick=async()=>{
 $('exportj').onclick=()=>{
   const ids=exportIdx();
   const out={frameWidth:S.ow,frameHeight:S.oh,defaultMs:Math.round(baseMs()),
-    layers:S.layers.map(L=>({name:L.name,place:L.place,visible:L.vis,fromFrame:L.in,toFrame:L.out,base:L.base,flip:L.flip,blend:L.blend,tint:L.tintAmt?L.tint:null,hologram:L.holo,ignoreFrameEffects:!!L.noFx&&L.place!=='below',motions:(L.fx||[]).map(m=>({type:m.type,amount:m.amt,periodFrames:MOT[m.type]&&MOT[m.type].p?m.period:null,startsAfterFrames:m.delay||0,colour:MOT[m.type]&&MOT[m.type].col?m.col:null})),
+    layers:S.layers.map(L=>({name:L.name,place:L.place,visible:L.vis,fromFrame:L.in,toFrame:L.out,base:L.base,flip:L.flip,blend:L.blend,tint:L.tintAmt?L.tint:null,hologram:L.holo,ignoreFrameEffects:!!L.noFx&&L.place!=='below',crop:L.mask&&L.mask.pts.length>=3?{invert:!!L.mask.inv,pointsInObjectPixels:L.mask.pts}:null,motions:(L.fx||[]).map(m=>({type:m.type,amount:m.amt,periodFrames:MOT[m.type]&&MOT[m.type].p?m.period:null,startsAfterFrames:m.delay||0,colour:MOT[m.type]&&MOT[m.type].col?m.col:null})),
       keys:L.keys.map(q=>({frame:q.k+1,x:+q.x.toFixed(2),y:+q.y.toFixed(2),scalePercent:+(q.s*100).toFixed(2),rotation:+q.rot.toFixed(2),opacity:+q.op.toFixed(2),easing:q.ease}))})),
     frames:ids.map((k,q)=>{const f=S.frames[k];const e=S.fxMap[key(f)]||[];
     return{index:q,sheet:f.si<0?'(empty)':S.sheets[f.si].name,cell:f.i,durationMs:Math.round(durOf(k)),effects:e.map(x=>({type:x.type,progress:+(x.rev?1-x.p:x.p).toFixed(3),colour:x.col,reveals:x.reveal,size:x.n,mode:x.dir,easing:x.ease}))}})};
@@ -860,6 +867,19 @@ function applyMotions(L,k,v0){
   }
   return o;
 }
+// --- crop shape: a polygon in the object's own pixels, so it follows every move, scale and rotation
+function maskPath(g,L,m){
+  const w=L.img.width,h=L.img.height;g.beginPath();
+  if(m.inv)g.rect(0,0,w,h);
+  m.pts.forEach((q,i)=>i?g.lineTo(q[0],q[1]):g.moveTo(q[0],q[1]));g.closePath();
+}
+function applyMask(c,g,L,v,vx,vy){
+  const[m,mg]=mk(c.width,c.height),w=L.img.width,h=L.img.height;
+  mg.translate(vx,vy);mg.rotate(v.rot*Math.PI/180);mg.scale(L.flip?-v.s:v.s,v.s);mg.translate(-w/2,-h/2);
+  mg.fillStyle='#000';maskPath(mg,L,L.mask);mg.fill(L.mask.inv?'evenodd':'nonzero');
+  if(L.mask.hard!==false){const im=mg.getImageData(0,0,m.width,m.height),d=im.data;for(let i=3;i<d.length;i+=4)d[i]=d[i]>=128?255:0;mg.putImageData(im,0,0)}
+  g.globalCompositeOperation='destination-in';g.drawImage(m,0,0);g.globalCompositeOperation='source-over';
+}
 function layerCanvas(L,k,v,x){
   const[c,g]=mk(S.ow,S.oh);
   let vx=v.x,vy=v.y;
@@ -867,6 +887,7 @@ function layerCanvas(L,k,v,x){
   g.save();g.translate(vx,vy);g.rotate(v.rot*Math.PI/180);g.scale(L.flip?-v.s:v.s,v.s);
   g.imageSmoothingEnabled=!!L.smooth;g.imageSmoothingQuality='high';
   g.drawImage(L.img,-L.img.width/2,-L.img.height/2);g.restore();
+  if(L.mask&&L.mask.pts&&L.mask.pts.length>=3)applyMask(c,g,L,v,vx,vy);
   let amt=L.tintAmt||0,col=L.tint;
   if(L.holo){amt=Math.max(amt,85);col=L.tint||'#4df3ff'}
   if(x&&x.tint&&x.tint.amt>amt){amt=x.tint.amt;col=x.tint.col}
@@ -906,7 +927,7 @@ async function addLayerFiles(files){
     const fit=Math.min(.8*S.oh/img.height,.9*S.ow/img.width);
     const L={id:S.lid++,name:f.name.replace(/\.[^.]+$/,''),img,place:'above',vis:true,in:0,out:0,
       base:{x:S.ow/2,y:S.oh/2,s:fit,rot:0,op:100},keys:[],flip:false,smooth:img.width>S.ow*1.5||img.height>S.oh*1.5,
-      blend:'source-over',tint:'#4df3ff',tintAmt:0,holo:false,fx:[]};
+      blend:'source-over',tint:'#4df3ff',tintAmt:0,holo:false,fx:[],mask:null};
     S.layers.push(L);S.lsel=L.id;
   }
   renderLayerUI();renderStrip();draw();
@@ -915,7 +936,7 @@ $('lyAdd').onclick=()=>$('lyFile').click();
 $('lyFile').onchange=e=>{addLayerFiles([...e.target.files]);e.target.value=''};
 $('lyDel').onclick=()=>{const L=selLayer();if(!L)return;S.layers=S.layers.filter(l=>l!==L);S.lsel=S.layers.length?S.layers[S.layers.length-1].id:null;renderLayerUI();renderStrip();draw()};
 $('lyDup').onclick=()=>{const L=selLayer();if(!L)return;
-  const n={...L,id:S.lid++,name:L.name+' copy',base:{...L.base,x:L.base.x+8,y:L.base.y+8},keys:L.keys.map(q=>({...q})),fx:(L.fx||[]).map(m=>({...m}))};
+  const n={...L,id:S.lid++,name:L.name+' copy',base:{...L.base,x:L.base.x+8,y:L.base.y+8},keys:L.keys.map(q=>({...q})),fx:(L.fx||[]).map(m=>({...m})),mask:L.mask?{...L.mask,pts:L.mask.pts.map(q=>[...q])}:null};
   S.layers.push(n);S.lsel=n.id;renderLayerUI();renderStrip();draw()};
 function moveLayer(i,d){const j=i+d;if(j<0||j>=S.layers.length)return;[S.layers[i],S.layers[j]]=[S.layers[j],S.layers[i]]}
 function renderLayerUI(){
@@ -937,6 +958,9 @@ function renderLayerUI(){
     $('lyIn').value=L.in||0;$('lyOut').value=L.out||0;
   }
   renderMotionUI();
+  if(S.cp&&S.cp.L!==selLayer())S.cp=null;
+  if(L){$('cpInv').checked=L.mask?!!L.mask.inv:$('cpInv').checked;$('cpHard').checked=L.mask?L.mask.hard!==false:$('cpHard').checked}
+  cpUI();
   syncProps(true);
 }
 function renderMotionUI(){
@@ -1020,7 +1044,7 @@ function hitHandle(L,k,p){
   return null;
 }
 function drawHandles(k){
-  const L=selLayer();if(!L||S.playing||!layerVisible(L,k)||!$('scene')||$('scene').classList.contains('hide'))return;
+  const L=selLayer();if(S.cp||!L||S.playing||!layerVisible(L,k)||!$('scene')||$('scene').classList.contains('hide'))return;
   const v=evalLayer(L,k),b=layerBox(L,v),vs=viewScale(),h=handlePts(L,v);
   cx.save();cx.translate(v.x,v.y);cx.rotate(v.rot*Math.PI/180);
   cx.lineWidth=1/vs;cx.strokeStyle='#ffb020';cx.setLineDash([4/vs,3/vs]);cx.strokeRect(-b.w/2,-b.h/2,b.w,b.h);cx.setLineDash([]);
@@ -1030,6 +1054,7 @@ function drawHandles(k){
   cx.beginPath();cx.arc(h.rotate.x,h.rotate.y,sz/2,0,7);cx.fill();cx.stroke();cx.restore();
 }
 cv.addEventListener('pointerdown',e=>{
+  if(S.cp){cpDown(e);e.preventDefault();return}
   const k=curK();if(k==null||!S.layers.length)return;
   const p=toCv(e);let L=selLayer(),mode=null;
   if(L&&layerVisible(L,k)){mode=hitHandle(L,k,p)}
@@ -1043,6 +1068,7 @@ cv.addEventListener('pointerdown',e=>{
   S.drag={mode,L,k,p0:p,v0:evalLayer(L,k)};cv.setPointerCapture(e.pointerId);draw();e.preventDefault();
 });
 cv.addEventListener('pointermove',e=>{
+  if(S.cp){cpMove(e);return}
   const d=S.drag;if(!d)return;const p=toCv(e),v0=d.v0;
   if(d.mode==='move'){
     let dx=p.x-d.p0.x,dy=p.y-d.p0.y;
@@ -1055,8 +1081,96 @@ cv.addEventListener('pointermove',e=>{
   else{const a1=Math.atan2(p.y-v0.y,p.x-v0.x),a0=Math.atan2(d.p0.y-v0.y,d.p0.x-v0.x);setProp(d.L,d.k,{rot:v0.rot+(a1-a0)*180/Math.PI})}
   draw();
 });
-const endDrag=()=>{if(!S.drag)return;S.drag=null;renderLayerUI();renderStrip();draw()};
+const endDrag=()=>{if(S.cp){S.cp.drag=null;return}if(!S.drag)return;S.drag=null;renderLayerUI();renderStrip();draw()};
 cv.addEventListener('pointerup',endDrag);cv.addEventListener('pointercancel',endDrag);
+
+// --- crop shape tool: click points to draw, drag points to edit, click an edge to add one, double-click a point to remove it
+function toLocal(L,k,p){const v=evalLayer(L,k),a=-v.rot*Math.PI/180,dx=p.x-v.x,dy=p.y-v.y;
+  let rx=(dx*Math.cos(a)-dy*Math.sin(a))/v.s;const ry=(dx*Math.sin(a)+dy*Math.cos(a))/v.s;if(L.flip)rx=-rx;
+  return{x:rx+L.img.width/2,y:ry+L.img.height/2}}
+function fromLocal(L,k,q){const v=evalLayer(L,k);let lx=q[0]-L.img.width/2;const ly=q[1]-L.img.height/2;if(L.flip)lx=-lx;
+  lx*=v.s;const yy=ly*v.s,a=v.rot*Math.PI/180;return{x:v.x+lx*Math.cos(a)-yy*Math.sin(a),y:v.y+lx*Math.sin(a)+yy*Math.cos(a)}}
+const cpPts=()=>{const c=S.cp;return c?(c.mode==='draw'?c.pts:(c.L.mask?c.L.mask.pts:[])):[]};
+function cpUI(){
+  const c=S.cp;
+  $('cpDraw').textContent=c&&c.mode==='draw'?'Cancel drawing':'✎ Draw shape';
+  $('cpEdit').textContent=c&&c.mode==='edit'?'Done':'Edit points';
+  $('cpHint').textContent=!c?'The shape belongs to the object: it moves, scales and rotates with it. Backgrounds work too: import them as objects and set Place to "Behind the frames".'
+    :c.mode==='draw'?'Click to place corners. Click the first point, or press Enter, to finish. Backspace removes the last point. Esc cancels.'
+    :'Drag a point to move it. Click an edge to add a point. Double-click a point to remove it. Press Done when finished.';
+  cv.style.cursor=c?(c.mode==='draw'?'crosshair':'default'):'';
+}
+function cpEnd(){S.cp=null;cpUI();draw()}
+function cpFinish(){const c=S.cp;if(!c||c.mode!=='draw')return;if(c.pts.length<3){cpEnd();return}
+  pushUndo();c.L.mask={pts:c.pts.map(q=>[...q]),inv:$('cpInv').checked,hard:$('cpHard').checked};c.mode='edit';c.drag=null;cpUI();renderLayerUI();draw()}
+function cpHit(L,k,p){const pts=cpPts(),r=9/viewScale();
+  for(let i=0;i<pts.length;i++){const s2=fromLocal(L,k,pts[i]);if(Math.hypot(p.x-s2.x,p.y-s2.y)<=r)return{pt:i}}
+  if(S.cp.mode==='edit'&&pts.length>=3){const r2=7/viewScale();
+    for(let i=0;i<pts.length;i++){const a=fromLocal(L,k,pts[i]),b=fromLocal(L,k,pts[(i+1)%pts.length]);
+      const dx=b.x-a.x,dy=b.y-a.y,l2=dx*dx+dy*dy||1,t=Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy)/l2));
+      if(Math.hypot(p.x-(a.x+dx*t),p.y-(a.y+dy*t))<=r2)return{edge:i}}}
+  return null}
+function cpDown(e){
+  const c=S.cp,L=c.L,k=curK();if(k==null)return;const p=toCv(e),q=toLocal(L,k,p),pts=cpPts();
+  if(c.mode==='draw'){
+    if(pts.length>=3){const f=fromLocal(L,k,pts[0]);if(Math.hypot(p.x-f.x,p.y-f.y)<=9/viewScale()){cpFinish();return}}
+    pts.push([Math.round(q.x),Math.round(q.y)]);draw();return}
+  const h=cpHit(L,k,p);if(!h)return;
+  pushUndo();
+  if(h.edge!==undefined){pts.splice(h.edge+1,0,[Math.round(q.x),Math.round(q.y)]);c.drag=h.edge+1}else c.drag=h.pt;
+  cv.setPointerCapture(e.pointerId);draw();
+}
+function cpMove(e){
+  const c=S.cp,L=c.L,k=curK();if(k==null)return;const q=toLocal(L,k,toCv(e));c.hover=[q.x,q.y];
+  if(c.mode==='edit'&&c.drag!=null&&L.mask){L.mask.pts[c.drag]=[Math.round(q.x),Math.round(q.y)]}
+  draw();
+}
+cv.addEventListener('dblclick',e=>{const c=S.cp;if(!c||c.mode!=='edit'||!c.L.mask)return;const k=curK();if(k==null)return;
+  const h=cpHit(c.L,k,toCv(e));if(h&&h.pt!==undefined&&c.L.mask.pts.length>3){pushUndo();c.L.mask.pts.splice(h.pt,1);c.drag=null;draw()}});
+addEventListener('keydown',e=>{
+  if(!S.cp||e.target.tagName==='INPUT'||e.target.tagName==='SELECT'||e.target.tagName==='TEXTAREA')return;
+  if(e.key==='Escape'){e.preventDefault();cpEnd()}
+  else if(e.key==='Enter'){e.preventDefault();if(S.cp.mode==='draw')cpFinish();else cpEnd()}
+  else if(e.key==='Backspace'&&S.cp.mode==='draw'){e.preventDefault();S.cp.pts.pop();draw()}
+});
+function drawCrop(k){
+  const c=S.cp;if(!c||!layerVisible(c.L,k))return;
+  const L=c.L,v=evalLayer(L,k),vs=viewScale(),w=L.img.width,h=L.img.height,pts=cpPts();
+  const m=L.mask;L.mask=null;const lc=layerCanvas(L,k,v,null);L.mask=m;     // ghost of the whole object so you can see what you are cutting
+  cx.save();cx.globalAlpha=.3;cx.drawImage(lc,0,0);cx.restore();
+  cx.save();cx.translate(v.x,v.y);cx.rotate(v.rot*Math.PI/180);cx.scale(L.flip?-v.s:v.s,v.s);cx.translate(-w/2,-h/2);
+  const u=1/(vs*v.s);cx.lineWidth=1.5*u;cx.strokeStyle='#4df3ff';cx.setLineDash([5*u,3*u]);
+  cx.strokeRect(0,0,w,h);cx.setLineDash([]);
+  if(pts.length){cx.beginPath();pts.forEach((q,i)=>i?cx.lineTo(q[0],q[1]):cx.moveTo(q[0],q[1]));
+    if(c.mode==='edit'||pts.length>=3&&false)cx.closePath();
+    else if(c.hover)cx.lineTo(c.hover[0],c.hover[1]);
+    cx.stroke();
+    if(c.mode==='draw'&&pts.length>=3){cx.beginPath();cx.moveTo(pts[pts.length-1][0],pts[pts.length-1][1]);cx.lineTo(pts[0][0],pts[0][1]);cx.setLineDash([2*u,3*u]);cx.stroke();cx.setLineDash([])}}
+  const sz=7*u;pts.forEach((q,i)=>{cx.fillStyle=i===0&&c.mode==='draw'?'#ffb020':'#fff';cx.fillRect(q[0]-sz/2,q[1]-sz/2,sz,sz);cx.lineWidth=u;cx.strokeStyle='#000';cx.strokeRect(q[0]-sz/2,q[1]-sz/2,sz,sz)});
+  cx.restore();
+}
+$('cpDraw').onclick=()=>{const L=selLayer();if(!L)return;
+  if(S.cp&&S.cp.mode==='draw'){cpEnd();return}
+  setPlay(false);S.cp={L,mode:'draw',pts:[],hover:null,drag:null};cpUI();draw()};
+$('cpEdit').onclick=()=>{const L=selLayer();if(!L)return;
+  if(S.cp&&S.cp.mode==='edit'){cpEnd();return}
+  if(!L.mask){$('cpHint').textContent='There is no shape yet. Press Draw shape, or pick a preset.';return}
+  setPlay(false);S.cp={L,mode:'edit',pts:[],hover:null,drag:null};cpUI();draw()};
+$('cpClear').onclick=()=>{const L=selLayer();if(!L)return;if(L.mask)pushUndo();L.mask=null;S.cp=null;$('cpInv').checked=false;renderLayerUI();draw()};
+$('cpInv').onchange=()=>{const L=selLayer();if(L&&L.mask){pushUndo();L.mask.inv=$('cpInv').checked;draw()}};
+$('cpHard').onchange=()=>{const L=selLayer();if(L&&L.mask){pushUndo();L.mask.hard=$('cpHard').checked;draw()}};
+function presetPts(L,id){
+  const w=L.img.width,h=L.img.height,R=Math.round,cl=x=>Math.max(0,Math.min(w,R(x)));
+  if(id==='ell'){const a=[];for(let i=0;i<36;i++){const t=i/36*Math.PI*2;a.push([R(w/2+Math.cos(t)*w/2),R(h/2+Math.sin(t)*h/2)])}return a}
+  if(id==='dia')return[[R(w/2),0],[w,R(h/2)],[R(w/2),h],[0,R(h/2)]];
+  if(id==='sl')return[[0,0],[cl(w*.65),0],[cl(w*.35),h],[0,h]];
+  if(id==='sr')return[[cl(w*.35),0],[w,0],[w,h],[cl(w*.65),h]];
+  if(/^p[0-3]$/.test(id)){const i=+id[1],q=w/4,sk=w*.06,x0=i*q,x1=(i+1)*q;
+    return[[i===0?0:cl(x0+sk),0],[i===3?w:cl(x1+sk),0],[i===3?w:cl(x1-sk),h],[i===0?0:cl(x0-sk),h]]}
+  return null}
+$('cpPre').onchange=()=>{const L=selLayer(),id=$('cpPre').value;$('cpPre').value='';if(!L||!id)return;
+  const pts=presetPts(L,id);if(!pts)return;pushUndo();S.cp=null;
+  L.mask={pts,inv:$('cpInv').checked,hard:$('cpHard').checked};renderLayerUI();draw()};
 
 // --- project save / open
 const dataOf=im=>im._data||(im.toDataURL?im.toDataURL('image/png'):null);
@@ -1084,7 +1198,7 @@ async function loadProject(file){
   S.sel=S.sheets.length?0:-1;S.fxMap=P.fxMap||{};S.durMap=P.durMap||{};S.bgMap=P.bgMap||{};
   S.bgLib=[];for(const b of P.bgLib||[])S.bgLib.push({name:b.name,img:await imgFromData(b.data)});
   S.bgImg=P.backdrop?await imgFromData(P.backdrop):null;
-  S.layers=[];for(const l of P.layers||[]){const{data,...r}=l;S.layers.push({...r,fx:r.fx||[],img:await imgFromData(data)})}
+  S.layers=[];for(const l of P.layers||[]){const{data,...r}=l;S.layers.push({...r,fx:r.fx||[],mask:r.mask||null,img:await imgFromData(data)})}
   S.lid=P.lid||S.layers.reduce((m,l)=>Math.max(m,l.id+1),1);S.lsel=P.lsel&&S.layers.some(l=>l.id===P.lsel)?P.lsel:(S.layers.length?S.layers[S.layers.length-1].id:null);
   const u=P.ui||{};
   if(u.speed)$('speed').value=u.speed;$('fpsv').textContent=$('speed').value+' fps';
@@ -1099,5 +1213,5 @@ $('openP').onclick=()=>$('projFile').click();
 $('projFile').onchange=e=>{const f=e.target.files[0];e.target.value='';if(f)loadProject(f)};
 renderLayerUI();
 requestAnimationFrame(tick);
-window.FA={applyMotions,MOT,S,rebuild,renderList,makeZip,playList,renderComposite,applyFx,durOf,FX,evalLayer,setProp,curK,selLayer,layerVisible,renderLayerUI,loadProject,saveProject,addBlank};
+window.FA={applyMotions,MOT,toLocal,fromLocal,S,rebuild,renderList,makeZip,playList,renderComposite,applyFx,durOf,FX,evalLayer,setProp,curK,selLayer,layerVisible,renderLayerUI,loadProject,saveProject,addBlank};
 </script></body></html>
